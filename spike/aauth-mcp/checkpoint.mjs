@@ -31,6 +31,9 @@ function viewOf(list) {
   return { length: list.length, first_chained: v.chain.first, head: v.chain.first === null ? null : v.chain.prev, prefix: v.prefix, tree: v.tree }
 }
 
+// The Merkle tree over a server's own log, or null when the log does not verify.
+export const currentTree = list => viewOf(list)?.tree ?? null
+
 // The JSON body a server answers GET /log/checkpoint with, or null when its own log does not verify.
 export async function checkpointBody(key, iss, log, list) {
   const v = viewOf(list)

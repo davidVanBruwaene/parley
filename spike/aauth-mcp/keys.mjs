@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { exportJWK, generateKeyPair, importJWK } from 'jose'
 import { SIGNING_ALG } from '@aauth/protocol'
@@ -32,3 +33,8 @@ export const resourceKey = () => persistentKey('alice-resource', 'alice-resource
 
 // Each server signs its log checkpoints with a key of their own, published in the same JWKS as its token key.
 export const logKey = name => persistentKey(`${name}-log`, `${name}-log-1`)
+
+// The .keys/ name of what a log keeps under one origin, the name witnesses know it by.
+export const witnessedLogName = (name, origin) => `${name}-log-note-${createHash('sha256').update(origin).digest('hex').slice(0, 12)}`
+// The key a log signs its witnesses' checkpoints with under one origin, and nothing else: witnesses pin it for good.
+export const witnessedLogKey = (name, origin) => persistentKey(witnessedLogName(name, origin), `${name}-log-note-1`)

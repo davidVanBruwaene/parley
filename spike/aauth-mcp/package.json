@@ -17,7 +17,8 @@
     "mcp-config": "node write-mcp-config.mjs",
     "console": "node agent-console.mjs",
     "check:gateway": "node --disable-warning=ExperimentalWarning gateway-check.mjs",
-    "check:state": "node alice-state-check.mjs"
+    "check:state": "node alice-state-check.mjs",
+    "check:witness": "node witness-check.mjs"
   },
   "dependencies": {
     "@aauth/agent": "4.1.1",

@@ -15,6 +15,7 @@ npm run world      # leave it running
 npm run check      # in a second terminal
 npm run mission    # before using it from Claude Code: a member approves the mission at /api, or in the console when RP_ID is set
 npm run check:network  # the people network against a throwaway store; needs npm ci in store/ first
+npm run check:witness  # outside witnesses for the disclosure log; needs nothing else running
 npm run check:gateway  # the hosted MCP endpoint, with OAuth and a soft passkey; also needs the console built
 ```
 

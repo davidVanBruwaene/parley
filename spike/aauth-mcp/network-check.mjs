@@ -30,6 +30,9 @@ const { agentSession } = await import('./agent.mjs')
 const { consoleToken } = await import('./alice-state.mjs')
 const { psApi } = await import('./ps-api.mjs')
 const { requestMission } = await import('./missions.mjs')
+const { witnessedLogKey, witnessedLogName } = await import('./keys.mjs')
+const { noteKey } = await import('./note.mjs')
+const { stubWitness } = await import('./stub-witness.mjs')
 const { SoftPasskey } = await import('../../store/test/authenticator.ts')
 
 const ALICE_API = `http://127.0.0.1:${WORLD.AAUTH_RESOURCE_PORT}/api`
@@ -363,6 +366,33 @@ const CASES = {
     return `both data files match their server's signed checkpoint (${seen.join(', ')}); a forged checkpoint and a log cut short are refused`
   },
 
+  // An answer's receipt leads to a checkpoint a quorum of outside witnesses signed, with verify-log.mjs and no log.
+  async witnessed() {
+    const path = join(TMP, 'witnessed-answer.json')
+    const ms = await agent(async tool => {
+      const started = Date.now()
+      writeFileSync(path, JSON.stringify(await tool('search_context', { person: alice.id, ids: ['personal-site'] })))
+      return Date.now() - started
+    })
+    check(ms < 5000, `the answer took ${ms} ms while a witness hung`)
+    const verify = (policy, file = path) => spawnSync(process.execPath, ['verify-log.mjs', WORLD.AAUTH_RESOURCE, '--proofs', '--witnesses', policy, file], { cwd: HERE, env: process.env, encoding: 'utf8' })
+    let r
+    // The hung witness holds each round for its 10 s timeout.
+    for (const end = Date.now() + 30_000; Date.now() < end; await sleep(500)) { r = verify(join(TMP, 'policy.json')); if (r.status === 0) break }
+    check(r.status === 0 && /cosigned by 2 of your 3 witnesses \(2 required\)/.test(r.stdout), `verify-log --witnesses exited ${r.status}: ${r.stdout}${r.stderr}`)
+    const stripped = join(TMP, 'stripped.json')
+    for (const [what, cut, want] of [['with no receipt but a checkpoint', a => ({ ...a, receipt: undefined, checkpoint: a.receipt.checkpoint }), /holds no receipt/], ['whose receipt is a bare checkpoint', a => ({ ...a, receipt: a.receipt.checkpoint }), /malformed/], ['with no receipt', a => ({ ...a, receipt: undefined }), /does not verify/]]) {
+      writeFileSync(stripped, JSON.stringify(cut(JSON.parse(readFileSync(path, 'utf8')))))
+      const s = verify(join(TMP, 'policy.json'), stripped)
+      check(s.status === 1 && want.test(s.stdout), `verify-log on an answer ${what} exited ${s.status}: ${s.stdout}`)
+    }
+    const strict = join(TMP, 'strict.json')
+    writeFileSync(strict, JSON.stringify({ ...JSON.parse(readFileSync(join(TMP, 'policy.json'), 'utf8')), quorum: 3 }))
+    const short = verify(strict)
+    check(short.status === 1 && /fewer than the 3 you require/.test(short.stdout), `verify-log took 2 cosignatures for 3: ${short.stdout}`)
+    return `an answer in ${ms} ms, with one witness of three hung; its receipt leads to a checkpoint two of them cosigned, and a checker who wants all three is told no`
+  },
+
   async store_down() {
     store.kill()
     if (alive(store)) await new Promise(r => store.once('exit', r))
@@ -397,6 +427,16 @@ const carol = await signUp('Carol', 'Nguyen', [
   ['Calendar', 'https://cal.example.org/carol', 'ask'],
   ['Phone', 'tel:+15550100', 'ask'],
 ])
+
+// Two witnesses of three sign and the third never answers, which no tool call may notice.
+const ORIGIN = `network-check-${process.pid}.example/log`
+process.on('exit', () => { for (const end of ['json', 'state.json']) rmSync(new URL(`./.keys/${witnessedLogName('alice', ORIGIN)}.${end}`, import.meta.url), { force: true }) })
+const logVkey = noteKey(ORIGIN, await witnessedLogKey('alice', ORIGIN)).vkey
+const witnesses = await Promise.all(['w0.example', 'w1.example', 'w2.example'].map(n => stubWitness(n, logVkey)))
+witnesses[2].mode = 'hang'
+process.env.ALICE_WITNESSES = join(TMP, 'witnesses.json')
+writeFileSync(process.env.ALICE_WITNESSES, JSON.stringify({ origin: ORIGIN, data_dir: WORLD.AAUTH_DATA_DIR, every_s: 1, quorum: 2, witnesses: witnesses.map(w => ({ vkey: w.vkey, url: w.url })) }))
+writeFileSync(join(TMP, 'policy.json'), JSON.stringify({ log: logVkey, quorum: 2, witnesses: witnesses.map(w => ({ vkey: w.vkey })) }))
 
 const world = run('world', ['world.mjs'], HERE, process.env)
 const wellKnown = `http://127.0.0.1:${WORLD.AAUTH_RESOURCE_PORT}/.well-known/aauth-resource.json`
