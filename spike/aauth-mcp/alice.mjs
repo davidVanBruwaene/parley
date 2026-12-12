@@ -1,4 +1,5 @@
 // Alice's side: the AAuth-protected MCP server holding Alice's links, or every member's on the people network when STORE_URL is set, and the /api owner consoles call.
+import { fileURLToPath } from 'node:url'
 import { generateSignatureErrorHeader } from '@hellocoop/httpsig'
 import { SignJWT } from 'jose'
 import { z } from 'zod'
@@ -6,14 +7,17 @@ import { buildAAuthHeader, createResourceToken } from '@aauth/resource'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { RULES, consoleToken, openState, requesterId, slug, tokenMatches } from './alice-state.mjs'
-import { PORTS, PS, RESOURCE } from './config.mjs'
+import { DATA_DIR, KEY_DIR, PORTS, PS, RESOURCE } from './config.mjs'
 import { isMain, json, listen, logger, readBody, short } from './http.mjs'
 import { CHECKPOINT_PATH, CONSISTENCY_PATH, INCLUSION_PATH, checkpointBody, proofAnswer, receiptTree } from './checkpoint.mjs'
-import { logKey, resourceKey } from './keys.mjs'
+import { logKey, resourceKey, witnessedLogKey, witnessedLogName } from './keys.mjs'
 import { routeTestHostsToLoopback } from './loopback.mjs'
+import { noteKey } from './note.mjs'
 import { openPeople } from './people.mjs'
 import { psApi } from './ps-api.mjs'
+import { jsonFile } from './store.mjs'
 import { verifySignedRequest } from './verify.mjs'
+import { WITNESSED_PATH, openWitnessing, readWitnessConfig } from './witness.mjs'
 
 const log = logger('alice')
 // Kept under Cloudflare's 100 s origin timeout, so a held call answers before the tunnel drops it.
@@ -487,6 +491,21 @@ async function consoleApi(req, res, url, token) {
   return reply(404, { error: 'not_found' })
 }
 
+// Null unless ALICE_WITNESSES names a file: the server then contacts no witness and makes no key for one.
+async function openWitnesses() {
+  if (!process.env.ALICE_WITNESSES) return null
+  const config = readWitnessConfig(process.env.ALICE_WITNESSES)
+  // A second world on this checkout, or on a copy of its data, must never sign as the real log.
+  if (config.data_dir !== fileURLToPath(DATA_DIR)) {
+    log(`! not witnessing: ${process.env.ALICE_WITNESSES} is for the log in ${config.data_dir}, and this server's is in ${fileURLToPath(DATA_DIR)}`)
+    return null
+  }
+  const key = noteKey(config.origin, await witnessedLogKey('alice', config.origin))
+  // Kept with the key, not the log, so restoring an older log does not also restore what was last signed.
+  const file = jsonFile(`${witnessedLogName('alice', config.origin)}.state.json`, KEY_DIR)
+  return openWitnessing({ config, key, list: state.disclosureLog, file, log })
+}
+
 export async function startAlice() {
   routeTestHostsToLoopback()
   const key = await resourceKey()
@@ -494,6 +513,7 @@ export async function startAlice() {
   const jwks = { keys: [key.publicJwk, checkpointKey.publicJwk] }
   const sign = (payload, header) => new SignJWT(payload).setProtectedHeader(header).sign(key.privateKey)
   const token = consoleToken()
+  const witnessing = await openWitnesses()
 
   await listen(PORTS.resource, async (req, res) => {
     const url = new URL(req.url ?? '/', RESOURCE)
@@ -508,6 +528,12 @@ export async function startAlice() {
     if ((url.pathname === CONSISTENCY_PATH || url.pathname === INCLUSION_PATH) && req.method === 'GET') {
       const { status, body } = proofAnswer(url, state.disclosureLog())
       return json(res, status, body, { 'cache-control': 'no-store' })
+    }
+    if (witnessing && url.pathname === WITNESSED_PATH && req.method === 'GET') {
+      const note = witnessing.witnessed()
+      if (!note) return json(res, 404, { error: 'not_witnessed' }, { 'cache-control': 'no-store' })
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+      return res.end(note)
     }
     if (url.pathname.startsWith('/api/')) return consoleApi(req, res, url, token)
     if (url.pathname !== '/mcp') return json(res, 404, { error: 'not_found' })
@@ -536,6 +562,10 @@ export async function startAlice() {
 
   const where = people ? `people network ${people.url}` : `${first}'s links (alice.json)`
   log(`up: resource ${RESOURCE}/mcp serving ${where}, console API ${RESOURCE}/api (token: ${process.env.ALICE_CONSOLE_TOKEN ? 'ALICE_CONSOLE_TOKEN' : '.keys/alice-console-token'})`)
+  if (witnessing) {
+    witnessing.start()
+    log(`witnessing ${witnessing.describe()}`)
+  }
 }
 
 if (isMain(import.meta)) await startAlice()

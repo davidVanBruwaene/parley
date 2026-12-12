@@ -24,19 +24,19 @@ export function tokenMatches(header, token) {
   return given.length === want.length && timingSafeEqual(given, want)
 }
 
-export function jsonFile(name) {
-  const path = new URL(name, DATA_DIR)
+export function jsonFile(name, dir = DATA_DIR) {
+  const path = new URL(name, dir)
   return {
     load: () => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}),
     save(value) {
-      mkdirSync(DATA_DIR, { recursive: true })
-      const tmp = new URL(`${name}.tmp`, DATA_DIR)
+      mkdirSync(dir, { recursive: true })
+      const tmp = new URL(`${name}.tmp`, dir)
       const fd = openSync(tmp, 'w')
       try { writeFileSync(fd, JSON.stringify(value, null, 2)); fsyncSync(fd) } finally { closeSync(fd) }
       renameSync(tmp, path)
       // The rename is flushed too, so a state already answered from survives a power loss.
-      const dir = openSync(DATA_DIR, 'r')
-      try { fsyncSync(dir) } finally { closeSync(dir) }
+      const at = openSync(dir, 'r')
+      try { fsyncSync(at) } finally { closeSync(at) }
     },
   }
 }

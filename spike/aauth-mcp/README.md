@@ -70,7 +70,8 @@ The checks need no mission of their own. Each run proposes one and approves it a
 | `node client-check.mjs remembered_deny` | Bob denies an item, then the agent asks again | The supervisor refuses the second call from the log, without asking Bob; `refused_why` cites the earlier denial |
 | `node client-check.mjs ask remembered_deny partial` | One call for an item allowed earlier in the mission and one refused earlier | The first comes back and the second is `refused`, in one answer |
 | `npm run check:gateway` | The hosted MCP endpoint with its own store, world and console server (see [The hosted MCP endpoint](#the-hosted-mcp-endpoint)) | `all 14 passed` |
-| `npm run check:network` | The people network, with its own store and world (see [The people network](#the-people-network)), ending with `verify-log.mjs` on its data files | `all 14 passed` |
+| `npm run check:network` | The people network, with its own store and world (see [The people network](#the-people-network)), with two outside witnesses signing and a third hung, and `verify-log.mjs` run on its data files and on a receipt | `all 15 passed` |
+| `npm run check:witness` | Outside witnesses (see [Witnesses](#witnesses)): cosignatures by real public witnesses verify, a log is cosigned as it grows, a witness that is down, slow or answers badly changes nothing, a restored or forked log is refused, a second world never signs as the real log, and a receipt from another version of the log fails | `all 20 passed`, or `all 19 passed, 1 skipped` without `litewitness` |
 | `npm run check:missions` | -11 conformance for missions, signatures and the supervisor, against a running world | `all 26 passed, 3 skipped` (the skipped ones need Jev, or a mission that ends early) |
 | `npm run check:state` | Writes the member never answers expire, writes a restart caught mid-save fail, a bad `ALICE_WRITE_PENDING_S` stops the server, an edited or dropped log entry breaks the chain, entries hash their RFC 8785 form with a random salt so a published head confirms no guess about them, a signed checkpoint catches a log stripped of its hashes, re-chained after an edit, or truncated, a receipt catches a log rewritten after it, the Merkle tree matches the RFC 6962 test vectors, every inclusion and consistency proof up to 33 leaves verifies and every tampered one fails, unsalted entries are sealed into one leaf so no proof exposes one of their hashes on its own, a server's cached tree matches one built from scratch as its log grows, and a receipt checked without the log catches a rewrite, a cut, a fork and a forged proof, on a throwaway data dir | `all 20 passed` |
 
@@ -228,7 +229,48 @@ To check kept checkpoints and receipts without the log:
 node verify-log.mjs https://parley-alice.puddlecloud.com --proofs answer.json [checkpoint ...]
 ```
 
-For each one it checks the signature, that a receipt's `inclusion` takes the `leaf` the server named for its entry to the root its checkpoint signed (the agent cannot tell that leaf from another, since it never sees the entry; the leaf matters to an auditor who later holds the log), and, with the server's consistency proof, that the tree it signed is a prefix of the server's current one. Two checkpoints that sign different roots for one tree size are, on their own, signed proof that the log was rewritten. A current tree smaller than a kept one shows the log was cut short. No valid consistency proof exists from a kept tree to a current one that rewrote it, unless SHA-256 collides, so a proof that fails to verify means the log was rewritten or the server's proof code is wrong; the two checkpoints are signed, but that failure is shown only by asking the server, and a server that does not answer shows nothing. What this does not show: what an entry says, since the agent never sees it; or that every caller is shown the same current checkpoint, since one operator signs them all and no witness compares them. Checkpoints signed before the tree existed still check against the log, but not with `--proofs`.
+For each one it checks the signature, that a receipt's `inclusion` takes the `leaf` the server named for its entry to the root its checkpoint signed (the agent cannot tell that leaf from another, since it never sees the entry; the leaf matters to an auditor who later holds the log), and, with the server's consistency proof, that the tree it signed is a prefix of the server's current one. Two checkpoints that sign different roots for one tree size are, on their own, signed proof that the log was rewritten. A current tree smaller than a kept one shows the log was cut short. No valid consistency proof exists from a kept tree to a current one that rewrote it, unless SHA-256 collides, so a proof that fails to verify means the log was rewritten or the server's proof code is wrong; the two checkpoints are signed, but that failure is shown only by asking the server, and a server that does not answer shows nothing. What this does not show: what an entry says, since the agent never sees it; or that every caller is shown the same current checkpoint, since one operator signs them all (see [Witnesses](#witnesses) for what closes that). Checkpoints signed before the tree existed still check against the log, but not with `--proofs`.
+
+### Witnesses
+
+The operator holds the checkpoint key, so it could keep two versions of the log and show each caller their own. A witness is an outside server that closes that: it cosigns a checkpoint only if it extends the last one it signed for that log ([c2sp.org/tlog-witness](https://c2sp.org/tlog-witness)). When more than half of a fixed set of honest witnesses must sign, two versions cannot both reach that number, as long as both callers check with the same set; with half or fewer they can, so both sides here refuse such a quorum. Each dishonest witness can sign both versions, so `q` of `n` stays safe against fewer than `2q - n` of them: 4 of 6 tolerates one.
+
+Witnessing is off unless `ALICE_WITNESSES` names a file. Off, Alice's server contacts nobody, makes no key for it and serves nothing new. To turn it on for her disclosure log:
+
+```json
+{
+  "origin": "example.com/parley-log",
+  "data_dir": "/path/to/parley/spike/aauth-mcp/.data",
+  "every_s": 3600,
+  "quorum": 4,
+  "witnesses": [{ "vkey": "<name>+<id>+<key>", "url": "https://witness.example/" }]
+}
+```
+
+- `origin` names the log to witnesses, for good. It need not resolve.
+- `data_dir` is the directory holding the log that `origin` names, as an absolute path. A server whose data is anywhere else, such as a second world or a copy, contacts no witness and says so. Two servers signing as one log would end it.
+- The server signs these checkpoints with a key used for this `origin` alone, `.keys/alice-log-note-<id>.json`, made on first use. What it last signed is kept next to it, in `.keys/alice-log-note-<id>.state.json`. It prints its verifier key when it starts. A witness has to be configured with that verifier key before it will sign.
+- Each `every_s` seconds, on multiples of it, the server sends its checkpoint to every witness that has not signed the log as it stands. It sends nothing if the log has not grown and all have signed. This runs apart from tool calls: no answer waits for a witness or fails because of one.
+- Only Ed25519 cosignatures by the configured keys count (`vkey` type 4). Others, such as ML-DSA-44 ones, are ignored.
+- `GET /log/witnessed` answers the last checkpoint a quorum cosigned, as a [signed note](https://c2sp.org/signed-note): origin, tree size, root, the log's signature, then one line per witness. Until there is one it answers `404 not_witnessed`.
+
+To check kept receipts against witnesses you chose:
+
+```
+node verify-log.mjs https://parley-alice.puddlecloud.com --proofs --witnesses policy.json answer.json
+```
+
+`policy.json` is `{"log": "<the log's verifier key>", "quorum": 4, "witnesses": [{"vkey": "..."}]}`. Get the keys from someone other than the server you are checking, because a server that supplies them can supply its own. Callers are protected from each other's versions only if they use the same log key and the same witnesses and quorum, so agree on one `policy.json`: two callers trusting different witnesses can be shown different logs. On top of the `--proofs` checks, the quorum must have signed the witnessed checkpoint, each receipt's tree must be a prefix of it, and the server's current tree must extend it. A receipt newer than the last witnessed checkpoint fails as `not witnessed yet`; try it again after the next round. The output lists when each witness signed. An old time is normal for a log that has not grown since, but a receipt still `not witnessed yet` well after `every_s`, against an old checkpoint, means the server's witnessing is broken or it is withholding a newer one.
+
+What this does not show: that an answer was logged at all if it carried no receipt, that an entry is true, or anything about entries newer than the witnessed checkpoint. Witnesses sign only the tree's size and root. A receipt's `index` and its checkpoint's `length`, `sealed`, `head` and `prefix` rest on the server's signature alone until someone checks them against the log itself.
+
+Before joining a public witness, know that it cannot be undone:
+
+- Witnesses publish the log's name, size, root and signing times, and may keep them forever. That shows how many answers the server has logged, and roughly when. It shows nothing in them.
+- **A witnessed log can never go backwards.** After restoring a copy of `alice-state.json` older than the last round, the server signs nothing more for witnesses and logs why, and they would refuse it. It can tell only while `.keys/` still holds what it last signed, so never restore an old `.keys/` along with an old log: the server would then sign a second version of the log, which the checkpoint rules forbid and witnesses may publish. The way on is a new `origin`, which witnesses treat as a new log.
+- Losing the key in `.keys/` stops the server asking too. Each witness would have to accept a new key for the same `origin`; otherwise that also needs a new `origin`.
+
+`npm run check:witness` needs no world or store running, and contacts nothing outside the machine. With `litewitness` and `witnessctl` on `PATH` (`go install filippo.io/torchwood/cmd/{litewitness,witnessctl}@v0.10.0`) it also runs against that real witness; without them it skips that case.
 
 ## Behind Cloudflare
 
