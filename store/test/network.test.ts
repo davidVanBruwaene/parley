@@ -227,6 +227,16 @@ test('the MCP server can search and read an owner’s items on behalf of a membe
   assert.equal((await nobody.call('POST', `/internal/users/${a.id}/items`, { label: 'Bad', value: 'javascript:alert(1)' }, bare)).status, 400)
   const changed = await nobody.call('POST', `/internal/users/${a.id}/items/linkedin`, { value: 'https://linkedin.com/in/alice', rule: 'everyone' }, bare)
   assert.deepEqual(changed.json, { id: 'linkedin', label: 'LinkedIn', value: 'https://linkedin.com/in/alice', rule: 'everyone' })
+  // A change made against an older copy of the item is refused and leaves it alone.
+  const now = { value: 'https://linkedin.com/in/alice', rule: 'everyone' }
+  for (const expected of [{ ...now, rule: 'ask' }, { ...now, value: 'https://linkedin.com/in/a' }]) {
+    const stale = await nobody.call('POST', `/internal/users/${a.id}/items/linkedin`, { value: 'https://x.example', rule: 'only_me', expected }, bare)
+    assert.equal(stale.status, 409)
+    assert.equal(stale.json.error, 'item_changed')
+  }
+  const kept = (await alice.call('GET', '/me/items')).json.find((i: Json) => i.id === 'linkedin')
+  assert.deepEqual({ value: kept.value, rule: kept.rule }, now)
+  assert.equal((await nobody.call('POST', `/internal/users/${a.id}/items/linkedin`, { rule: 'ask', expected: now }, bare)).json.rule, 'ask')
   assert.equal((await nobody.call('POST', `/internal/users/${a.id}/items/first`, { value: 'https://x.example' }, bare)).status, 409)
   assert.equal((await nobody.call('POST', `/internal/users/${a.id}/items/nope`, { rule: 'ask' }, bare)).status, 404)
   assert.equal((await nobody.call('POST', `/internal/users/missing/items`, { label: 'X', value: 'https://x.example' }, bare)).json.error, 'unknown_member')

@@ -233,7 +233,10 @@ async function saveWrite(w) {
   if (!current) return { error: 'item_gone' }
   if (current.value === w.after.value && current.network_rule === w.after.rule) return { id: current.id }
   if (w.before && (current.value !== w.before.value || current.network_rule !== w.before.rule)) return { error: 'item_changed' }
-  return people.changeItem(w.owner, w.item_id, { value: w.after.value, rule: w.after.rule })
+  // The store compares again as it saves, since the member may edit or delete the item after it was read here.
+  const expected = { value: current.value, rule: current.network_rule }
+  return people.changeItem(w.owner, w.item_id, { value: w.after.value, rule: w.after.rule, expected })
+    .catch(err => { if (err.code === 'not_found') return { error: 'item_gone' }; throw err })
 }
 
 const WRITE_FAILURES = {
