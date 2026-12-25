@@ -1,8 +1,42 @@
-# EF Hack
+# Parley
+
+Parley lets your AI agent ask another person for something they share, and lets that person decide.
+
+Each member keeps a short list of links, such as a calendar, a phone number or a project page, and marks each one:
+
+- **Everyone**: any member's agent gets it at once.
+- **Ask me**: the agent's request waits until the owner says yes or no.
+- **Only me**: the agent is told it doesn't exist.
+
+For example, Bob tells his agent, "I met Alice at the hackathon. Get her calendar link so we can book a call." Bob approves that task, which Parley calls a mission. His agent finds Alice and asks for her calendar, which she marked Ask me. Alice sees on her phone who is asking and the agent's reason, and says yes. The agent gets that one link.
+
+## What works
+
+- Members join with a passkey, and answer requests in a web console on their phone or laptop.
+- An agent connects to one web address (MCP, with a sign-in), or through a small local proxy. It can find people, ask for their items, and add to or change its own member's list. Any change others could see needs that member's yes first.
+- An agent gets nothing about anyone until its member has approved a mission. A supervisor checks each request for an Ask me item against that mission, and holds the unclear ones for the member.
+- Agents sign their requests, using [AAuth](spike/aauth-mcp/README.md) draft 11. Every answer is logged, and the agent gets a signed receipt that shows if the log is changed later.
+
+## What it doesn't do
+
+- It is a prototype. One person runs the servers, and can read what members share.
+- The supervisor sends requests its rules can't settle to an outside AI model, unless the member ticks "Rules only" when approving the mission.
+- Names are what members typed when they joined. Nothing proves them.
+- Outside witnesses for the log are built but off by default, so a receipt relies on the agent keeping it.
+
+The [spike README](spike/aauth-mcp/README.md#limits) has the full list of limits.
+
+## What is where
+
+| Folder | What it holds |
+|---|---|
+| `spike/aauth-mcp/` | The servers agents talk to, the local proxy, the logs and receipts, and the end-to-end checks |
+| `store/` | Accounts, passkeys, and each member's items and rules |
+| `console/` | The web page where members answer |
+| `supervisor/` | The rules that check a request against its mission |
+| `notes/` | The team's notes to each other |
 
 Team: Dorian, Julián, David
-
-What we're building: _one line, once it's decided._
 
 ## Run it
 
@@ -161,7 +195,7 @@ If a late change breaks things, `git switch --detach demo-1` checks out the vers
 
 ## Secrets
 
-Keys live in `.env`, which git ignores. When you add a variable, add its name, with no value, to `.env.example`. Share the actual keys by DM. If this repo is ever made public, every commit goes public with it, including files deleted in later commits.
+Keys live in `.env`, which git ignores. When you add a variable, add its name, with no value, to `.env.example`. Share the actual keys by DM. This repo is public, and so is every commit in it, including files deleted in later commits.
 
 ## Coding agents
 
