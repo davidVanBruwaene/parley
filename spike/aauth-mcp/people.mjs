@@ -36,7 +36,7 @@ export function openPeople(env = process.env, { resolve } = {}) {
     },
     search: (as, query = '') => internal(`/internal/search?as=${q(as)}&q=${q(query)}`),
     itemsOf: (owner, forMember) => internal(`/internal/users/${q(owner)}/items?for=${q(forMember)}`),
-    // An agent's write the member has allowed: a new item, or a changed value or rule.
+    // An agent's write the member has allowed: a new item, or a changed value or rule. change.expected is the item it replaces; the store refuses with item_changed if the item differs.
     addItem: (owner, { label, value, rule }) => internal(`/internal/users/${q(owner)}/items`, { label, value, rule }),
     changeItem: (owner, id, change) => internal(`/internal/users/${q(owner)}/items/${q(id)}`, change),
     // The console sends the store's session cookie along with /api; the store says whose session it is.

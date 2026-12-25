@@ -2,6 +2,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -15,13 +16,14 @@ const TMP = mkdtempSync(join(tmpdir(), 'gateway-check-'))
 const STORE_PORT = 4790
 const STORE = `http://127.0.0.1:${STORE_PORT}`
 const STORE_ORIGIN = `http://localhost:${STORE_PORT}`
+const RELAY_PORT = 4791
 const CONSOLE_PORT = 4731
 const ORIGIN = `http://127.0.0.1:${CONSOLE_PORT}`
 const REDIRECT = 'http://127.0.0.1:9/callback'
 const WORLD = {
   AAUTH_PS: 'https://ps.aauth.test', AAUTH_RESOURCE: 'https://alice.aauth.test', AAUTH_AGENT: 'https://bob-agent.aauth.test',
   AAUTH_PS_PORT: '4701', AAUTH_RESOURCE_PORT: '4702', AAUTH_AGENT_PORT: '4703',
-  AAUTH_DATA_DIR: join(TMP, 'data'), STORE_URL: STORE, STORE_INTERNAL_TOKEN: randomBytes(18).toString('base64url'),
+  AAUTH_DATA_DIR: join(TMP, 'data'), STORE_URL: `http://127.0.0.1:${RELAY_PORT}`, STORE_INTERNAL_TOKEN: randomBytes(18).toString('base64url'),
   RP_ID: '', PUBLIC_URL: ORIGIN, BOB_CONSOLE_TOKEN: randomBytes(18).toString('base64url'),
 }
 Object.assign(process.env, WORLD)
@@ -54,6 +56,17 @@ async function until(what, child, ready, ms = 20_000) {
   }
   throw new Error(`${what} did not come up:\n${logs.slice(-30).join('\n')}`)
 }
+
+// The servers reach the store through here, so a case can act after Alice's server has read an item and before its change arrives.
+let beforeChange = null
+const relay = createServer(async (req, res) => {
+  const act = req.method === 'POST' && /^\/internal\/users\/[^/]+\/items\/[^/]+$/.test(req.url) ? beforeChange : null
+  if (act) { beforeChange = null; await act().catch(err => logs.push(`[relay] ${err.message}`)) }
+  const on = request(`${STORE}${req.url}`, { method: req.method, headers: req.headers }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res) })
+  on.on('error', () => res.writeHead(502).end())
+  req.pipe(on)
+}).listen(RELAY_PORT, '127.0.0.1')
+relay.unref()
 
 // A member's browser at the store: its session cookie, and the Origin the store's guard wants on writes.
 function browser() {
@@ -319,9 +332,26 @@ try {
     check(logged[widened.receipt?.index]?.write_id === s.w.id, `the refused write's receipt ${JSON.stringify(widened.receipt)} does not name its entry`)
     const kept = (await dana.call('GET', '/me/items')).find(i => i.id === 'notes')
     check(kept?.rule === 'ask', `a stale approval overwrote Dana's own change: notes is ${JSON.stringify(kept)}`)
+
+    // Dana's own edit, then her delete, land after her approval was checked and before the change is saved.
+    const raced = async (mine, change) => {
+      beforeChange = mine
+      const approved = answerNext('approve')
+      const got = await call({ id: 'notes', reason: 'Show my notes', ...change })
+      await approved
+      check(!beforeChange, 'the change never reached the store')
+      return got
+    }
+    const lost = await raced(() => dana.call('POST', '/me/items/notes', { rule: 'only_me' }), { rule: 'everyone' })
+    const after = (await dana.call('GET', '/me/items')).find(i => i.id === 'notes')
+    check(after?.rule === 'only_me', `an approved change overwrote Dana's edit made while it was being saved: notes is ${JSON.stringify(after)}`)
+    check(lost.error === 'item_changed', `the change that lost to Dana's edit said ${JSON.stringify(lost)}`)
+    const gone = await raced(() => dana.call('DELETE', '/me/items/notes'), { rule: 'ask' })
+    check(gone.error === 'item_gone', `the change to the item Dana was deleting said ${JSON.stringify(gone)}`)
+
     const theirs = await call({ id: 'site-2', value: 'https://x.example' })
     check(theirs.error === 'not_found', `a missing id said ${JSON.stringify(theirs)}`)
-    return 'Only me saved at once; Everyone saved after Dana confirmed the exact link; repeating a saved add reports its id; widening Only me declined and left alone; a second answer refused; an approval after Dana changed the item refused'
+    return 'Only me saved at once; Everyone saved after Dana confirmed the exact link; repeating a saved add reports its id; widening Only me declined and left alone; a second answer refused; an approval after Dana changed the item refused; a change that met Dana\'s own edit or delete while saving refused'
   })
 
   await step('two_members', async () => {

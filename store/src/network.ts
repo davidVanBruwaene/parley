@@ -182,16 +182,19 @@ export function createNetwork(db: DatabaseSync, config: Config, userFor: (c: Con
     return c.json({ id: r.id, label: r.label, value: r.value, rule: r.rule })
   })
 
+  // With expected, the change is saved only if the item still has that value and network rule.
   app.post('/internal/users/:id/items/:item', internal, async (c) => {
     const owner = c.req.param('id')
     const id = c.req.param('item')
+    // Read before the item, so nothing else runs between reading the item and saving it.
+    const b = await c.req.json().catch(() => ({}))
     const it = row<ItemRow>(db, 'SELECT * FROM items WHERE user_id = ? AND id = ?', owner, id)
     if (!it) return c.json({ error: row(db, 'SELECT 1 FROM users WHERE id = ?', owner) ? 'not_found' : 'unknown_member' }, 404)
-    const b = await c.req.json().catch(() => ({}))
     if (b.rule !== undefined && !isRule(b.rule)) return c.json({ error: 'bad_rule' }, 400)
     if ((id === 'first' || id === 'last') && b.value !== undefined) return c.json({ error: 'name_cannot_be_changed' }, 409)
     const value = b.value === undefined ? it.value : String(b.value).trim()
     if (b.value !== undefined && (!isLink(value) || value.length > 500)) return c.json({ error: 'value_must_be_a_link' }, 400)
+    if (b.expected && (b.expected.value !== it.value || b.expected.rule !== it.rule)) return c.json({ error: 'item_changed' }, 409)
     db.prepare('UPDATE items SET value = ?, rule = ? WHERE user_id = ? AND id = ?').run(value, b.rule ?? it.rule, owner, id)
     return c.json({ id, label: it.label, value, rule: b.rule ?? it.rule })
   })
