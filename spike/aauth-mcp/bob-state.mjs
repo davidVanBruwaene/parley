@@ -63,8 +63,8 @@ export function openBobState() {
     logEntries: () => s.log,
     missionLog: s256 => s.log.filter(e => e.mission_s256 === s256 && e.act),
 
-    // Requests under a mission still waiting for its member.
-    waiting: missionId => s.reviews.filter(r => r.mission === missionId && isOpen(r)),
+    // Requests under a mission its member has not answered, the ones that ran out of time included: silence is no answer.
+    unanswered: missionId => s.reviews.filter(r => r.mission === missionId && r.status === 'pending'),
 
     useCode(x) { x.code_used_at = now(); changed() },
 

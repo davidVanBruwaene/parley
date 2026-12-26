@@ -29,11 +29,15 @@ export default function App() {
     api.getState().then(
       (s) => {
         // While the MCP server is unreachable, what was waiting stays on screen.
-        setState((was) => (s.notice && was ? { ...was, owner: s.owner, items: s.items, notice: s.notice } : s))
+        setState((was) => (s.notice && was && was.owner.id === s.owner.id ? { ...was, owner: s.owner, items: s.items, notice: s.notice } : s))
         setError(null)
         setSignedOut(false)
       },
-      (e: Error) => (e instanceof SignedOut ? setSignedOut(true) : setError(e.message)),
+      (e: Error) => {
+        if (!(e instanceof SignedOut)) return setError(e.message)
+        setState(null)
+        setSignedOut(true)
+      },
     )
   }, [])
 

@@ -43,6 +43,7 @@ async function call(path: string, body?: unknown): Promise<unknown> {
 }
 
 interface StoreUser {
+  id: string
   first_name: string
   last_name: string
 }
@@ -75,7 +76,7 @@ const liveApi: Api = {
       (call('/api/state') as Promise<State>).catch((e: Error) => e),
     ])
     return {
-      owner: { first_name: user.first_name, last_name: user.last_name },
+      owner: { id: user.id, first_name: user.first_name, last_name: user.last_name },
       items: items.map(({ value, ...it }) => ({ ...it, url: value })),
       ...(mcp instanceof Error
         ? { requesters: [], asks: [], disclosures: [], notice: `Requests and activity are unavailable: ${mcp.message}` }

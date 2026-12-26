@@ -168,7 +168,7 @@ async function supervise(m, agent, resource, scopes, justification, bound = {}) 
   const verdicts = []
   for (const scope of scopes) {
     const act = { type: 'token_request', agent, resource, scope, ...(justification ? { justification } : {}) }
-    const waiting = () => state.waiting(m.id).flatMap(r => r.acts ?? [])
+    const waiting = () => state.unanswered(m.id).flatMap(r => r.acts ?? [])
     // context is access to the resource itself, which the mission's resources settle; decide() judges the items.
     let d = scope.startsWith('item:')
       ? await decide({ mission, act, log: state.missionLog(m.s256), waiting: waiting() }, opts)
@@ -219,8 +219,8 @@ async function authToken(req, res, url, raw) {
   }
   const args = { rt, presentedExp: p.presented.exp, agentJwk: who.jwk, name: m.person.name, m }
   if (decision === 'ALLOW') return issue(res, args)
-  // The same request asked again keeps the card its member already has; the newest request token is the one answered.
-  const same = state.waiting(m.id).find(r => r.resource === rt.iss && r.justification === justification && [...r.scopes].sort().join(' ') === [...fresh].sort().join(' '))
+  // The same request from the same agent session keeps the card its member already has; the newest request token is the one answered.
+  const same = state.unanswered(m.id).find(r => state.isOpen(r) && held.get(r.id)?.agentJwk.x === who.jwk.x && r.resource === rt.iss && r.justification === justification && [...r.scopes].sort().join(' ') === [...fresh].sort().join(' '))
   const r = same ?? state.openReview({ mission: m, agent: who.agent, resource: rt.iss, scopes: fresh, acts: verdicts.map(x => x.act), justification, verdicts })
   held.set(r.id, args)
   log(`holding [${fresh.join(' ')}] until ${nameOf(m)} answers in the console`)

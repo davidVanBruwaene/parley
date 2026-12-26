@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, InboxIcon, LinkIcon, QuoteIcon } from 'lucide-react'
 import { ApiError, api } from '@/api'
 import type { Rule, State, Write } from '@/types'
@@ -28,21 +28,30 @@ export function Requests({ state, groups, refresh, focus, onFocused }: Props) {
   const [gone, setGone] = useState<string | null>(null)
   const [shown, setShown] = useState<string | null>(null)
   const onGone = (text: string) => { setGone(text); refresh() }
+  const answered = (next: () => void) => () => { setGone(null); next() }
   // Your own agent's requests come first, then its changes, then other people's, each oldest first.
   const cards = [
-    ...agent.pending.map((r) => ({ key: r.id, card: <AgentRequestCard key={r.id} request={r} refresh={agent.refresh} /> })),
+    ...agent.pending.map((r) => ({ key: r.id, card: <AgentRequestCard key={r.id} request={r} refresh={answered(agent.refresh)} /> })),
     ...(state.writes ?? []).filter((w) => w.status === 'pending').reverse()
-      .map((w) => ({ key: w.id, card: <WriteCard key={w.id} write={w} refresh={refresh} onGone={onGone} /> })),
-    ...[...groups].reverse().map((g) => ({ key: g.key, card: <RequestCard key={g.key} group={g} state={state} refresh={refresh} onGone={onGone} /> })),
+      .map((w) => ({ key: w.id, card: <WriteCard key={w.id} write={w} refresh={answered(refresh)} onGone={onGone} /> })),
+    ...[...groups].reverse().map((g) => ({ key: g.key, card: <RequestCard key={g.key} group={g} state={state} refresh={answered(refresh)} onGone={onGone} /> })),
   ]
   // The card on screen stays until it is answered or gone, so one that arrives never takes its place under a finger.
-  const picked = cards.find((c) => c.key === focus)
+  // One picked from the bell, or named by the link the member followed, is shown once in its place.
+  const opened = useRef<string | null>(null)
+  const picked = cards.find((c) => c.key === focus) ?? (agent.linked !== opened.current ? cards.find((c) => c.key === agent.linked) : undefined)
   const current = picked ?? cards.find((c) => c.key === shown) ?? cards[0]
   useEffect(() => {
+    if (!agent.loaded) return
     setShown(current?.key ?? null)
-    if (picked) onFocused()
-  }, [current?.key, picked?.key])
+    if (picked && picked.key === agent.linked) opened.current = agent.linked
+    if (picked && picked.key === focus) onFocused()
+  }, [agent.loaded, current?.key, picked?.key])
 
+  // Until your own agent's requests are known, another card could take their place.
+  if (!agent.loaded) return <p className="mx-auto max-w-2xl px-4 py-10 text-sm text-muted-foreground">Loading...</p>
+
+  const others = cards.length - 1
   if (!current) {
     return (
       <main className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-4 py-8">
@@ -72,7 +81,21 @@ export function Requests({ state, groups, refresh, focus, onFocused }: Props) {
     )
   }
 
-  return current.card
+  return (
+    <>
+      {gone || others > 0 ? (
+        <div className="mx-auto flex w-full max-w-2xl flex-col gap-3 px-4 pt-4">
+          {gone ? (
+            <Alert variant="destructive">
+              <AlertDescription>{gone}</AlertDescription>
+            </Alert>
+          ) : null}
+          {others > 0 ? <p className="text-sm text-muted-foreground">{plural(others, 'more request')} waiting after this one.</p> : null}
+        </div>
+      ) : null}
+      {current.card}
+    </>
+  )
 }
 
 function RequestCard({ group, state, refresh, onGone }: { group: Group; state: State; refresh: () => void; onGone: (text: string) => void }) {

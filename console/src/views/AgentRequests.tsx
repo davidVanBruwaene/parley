@@ -62,13 +62,15 @@ const host = (r: string) => { try { return new URL(r).host } catch { return r } 
 // The linked request first, then oldest first, missions before held requests; the mock console has no /agent, so it stays empty there.
 export interface CodeNotice { text: string; error: boolean }
 
-export function useAgentRequests(): { pending: AgentRequest[]; refresh: () => void; codeNotice: CodeNotice | null } {
+export function useAgentRequests(): { pending: AgentRequest[]; refresh: () => void; codeNotice: CodeNotice | null; loaded: boolean; linked: string | null } {
+  const [loaded, setLoaded] = useState(import.meta.env.VITE_API !== 'live')
+  const [linked, setLinked] = useState<string | null>(null)
   const [pending, setPending] = useState<AgentRequest[]>([])
   const [code, setCode] = useState(linkCode)
   const [codeNotice, setCodeNotice] = useState<CodeNotice | null>(null)
   const refresh = useCallback(() => {
     if (import.meta.env.VITE_API !== 'live') return
-    const linked: Promise<AgentRequest | null> = code
+    const byCode: Promise<AgentRequest | null> = code
       ? call(`/agent/code/${encodeURIComponent(code)}`).then(
         (r: AgentRequest) => r,
         (e: Error & { status?: string; http?: number }) => {
@@ -81,8 +83,10 @@ export function useAgentRequests(): { pending: AgentRequest[]; refresh: () => vo
         },
       )
       : Promise.resolve(null)
-    Promise.all([linked, call('/agent/state').catch(() => null)]).then(
+    Promise.all([byCode, call('/agent/state').catch(() => null)]).then(
       ([first, s]: [AgentRequest | null, { missions?: AgentMission[]; holds?: AgentHold[] } | null]) => {
+        setLoaded(true)
+        setLinked(first?.id ?? null)
         if (code && !first) return setPending((was) => was.filter(isOpen))
         setPending((was) => {
           const rest = s ? [...(s.missions ?? []), ...(s.holds ?? [])] : was
@@ -97,7 +101,7 @@ export function useAgentRequests(): { pending: AgentRequest[]; refresh: () => vo
     return () => clearInterval(t)
   }, [refresh])
   const done = useCallback(() => { if (code) { setCode(null); dropCode() } refresh() }, [code, refresh])
-  return { pending, refresh: done, codeNotice }
+  return { pending, refresh: done, codeNotice, loaded, linked }
 }
 
 function useDecision(path: string, refresh: () => void) {
@@ -160,9 +164,13 @@ function Bar({ busy, yes, disabled, onDeny, onYes }: { busy: boolean; yes: strin
   )
 }
 
+// Edits outlive the card, which unmounts when the member looks at another tab or request.
+const drafts = new Map<string, { text: string; rulesOnly: boolean }>()
+
 function MissionCard({ m, refresh }: { m: AgentMission; refresh: () => void }) {
-  const [text, setText] = useState(m.description)
-  const [rulesOnly, setRulesOnly] = useState(false)
+  const [text, setText] = useState(drafts.get(m.id)?.text ?? m.description)
+  const [rulesOnly, setRulesOnly] = useState(drafts.get(m.id)?.rulesOnly ?? false)
+  useEffect(() => { drafts.set(m.id, { text, rulesOnly }) }, [m.id, text, rulesOnly])
   const { busy, error, decide } = useDecision(`/agent/missions/${m.id}`, refresh)
 
   return (
