@@ -63,6 +63,9 @@ export function openBobState() {
     logEntries: () => s.log,
     missionLog: s256 => s.log.filter(e => e.mission_s256 === s256 && e.act),
 
+    // Requests under a mission still waiting for its member.
+    waiting: missionId => s.reviews.filter(r => r.mission === missionId && isOpen(r)),
+
     useCode(x) { x.code_used_at = now(); changed() },
 
     // Binds an unbound agent to a member up front, as when the member connects it; an agent bound to another member stays theirs.
@@ -144,7 +147,9 @@ export function openBobState() {
       settle(r)
       r.decided_by = member.name
       r.status = decision === 'approve' ? 'approved' : 'denied'
-      for (const act of r.acts ?? []) {
+      // Scopes the supervisor had allowed are not part of the member's answer.
+      const answered = (r.acts ?? []).filter(act => r.verdicts?.find(v => v.scope === act.scope)?.decision !== 'ALLOW')
+      for (const act of answered) {
         log({ mission: r.mission, mission_s256: r.mission_s256, event: 'review_answered', act, decision: r.status === 'approved' ? 'ALLOW' : 'DENY', by: member.name })
       }
       changed()

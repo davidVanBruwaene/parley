@@ -13,7 +13,8 @@ export function json(res, status, body, headers = {}) {
 export function listen(port, handler, log) {
   const server = createServer((req, res) => {
     Promise.resolve(handler(req, res)).catch(err => {
-      log('✗ handler error:', err.stack ?? err)
+      log('✗ handler error:', err.status ? err.message : err.stack ?? err)
+      if (err.status && !res.headersSent) return json(res, err.status, { error: err.code, error_description: err.message }, { connection: 'close' })
       if (!res.headersSent) json(res, 500, { error: 'server_error', error_description: String(err.message ?? err) })
     })
   })
@@ -23,9 +24,17 @@ export function listen(port, handler, log) {
   })
 }
 
+const MAX_BODY = 256 * 1024
+const tooLarge = () => Object.assign(new Error(`the request body runs over ${MAX_BODY / 1024} KB`), { status: 413, code: 'request_too_large' })
+
 export async function readBody(req) {
+  if (Number(req.headers['content-length']) > MAX_BODY) throw tooLarge()
   const chunks = []
-  for await (const c of req) chunks.push(c)
+  let size = 0
+  for await (const c of req) {
+    if ((size += c.length) > MAX_BODY) throw tooLarge()
+    chunks.push(c)
+  }
   return Buffer.concat(chunks)
 }
 

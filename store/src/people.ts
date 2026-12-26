@@ -54,7 +54,9 @@ export function addItem(db: DatabaseSync, userId: string, label: string, value: 
   if (all<ItemRow>(db, 'SELECT id FROM items WHERE user_id = ?', userId).length >= 60) return 'too_many_items'
   const base = slug(label)
   let id = base
-  for (let n = 2; get(db, 'SELECT 1 FROM items WHERE user_id = ? AND id = ?', userId, id); n++) id = `${base}-${n}`
+  // Answers given about a deleted item are kept under its id, so a new item never takes it.
+  const taken = (i: string) => get(db, 'SELECT 1 FROM items WHERE user_id = ? AND id = ? UNION SELECT 1 FROM retired_item_ids WHERE user_id = ? AND id = ?', userId, i, userId, i)
+  for (let n = 2; taken(id); n++) id = `${base}-${n}`
   db.prepare('INSERT INTO items (user_id, id, label, value, rule, created_at) VALUES (?,?,?,?,?,?)').run(userId, id, label, value, rule, Date.now())
   return get<ItemRow>(db, 'SELECT * FROM items WHERE user_id = ? AND id = ?', userId, id)!
 }
@@ -141,6 +143,8 @@ export function inviteUsable(inv: InviteRow | undefined, now = Date.now()): inv 
  */
 export function applyInvite(db: DatabaseSync, inv: InviteRow, userId: string): { applied: boolean; kind: InviteRow['kind'] } {
   if (inv.creator_id === userId) return { applied: false, kind: inv.kind }
+  // Read again: it may have been used or revoked since the caller checked it.
+  if (!inviteUsable(inviteByToken(db, inv.token))) return { applied: false, kind: inv.kind }
   if (get(db, 'SELECT 1 FROM invite_uses WHERE invite_id = ? AND user_id = ?', inv.id, userId)) return { applied: false, kind: inv.kind }
   db.prepare('INSERT INTO invite_uses (invite_id, user_id, at) VALUES (?,?,?)').run(inv.id, userId, Date.now())
   db.prepare('UPDATE invites SET uses = uses + 1 WHERE id = ?').run(inv.id)

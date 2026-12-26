@@ -151,6 +151,12 @@ test(`after ${DENIALS_BEFORE_REVIEW} denials in the mission, new requests go to 
   assert.equal(rule({ mission, act: acts.projects, log: [...denials, entry(acts.projects, 'ALLOW', 'Bob')] }), 'decided_before')
 })
 
+test('a request the person has not answered yet stays with them; other requests do not', () => {
+  assert.equal(rule({ mission, act: acts.projects, waiting: [acts.projects] }), 'waiting_on_person')
+  assert.equal(rule({ mission, act: acts.projects, waiting: [acts.calendar] }), null)
+  assert.equal(rule({ mission, act: acts.projects, waiting: [acts.projects], log: [entry(acts.projects, 'DENY', 'Bob')] }), 'decided_before')
+})
+
 test("a permission request for one of the mission's approved tools is allowed; others go on to Jev", () => {
   const withTools = record({ ...blob, approved_tools: [{ name: 'CalendarInvite', description: 'Send a calendar invite' }] })
   const invite = { type: 'permission_request', agent: AGENT, action: 'CalendarInvite' }

@@ -310,9 +310,9 @@ const CASES = {
     try {
       return await agent(async tool => {
         const [err] = await Promise.all([
-          failsWith(tool('search_context', { person: carol.id, ids: ['site', 'phone'], reason: 'To call you.' })),
+          failsWith(tool('search_context', { person: carol.id, ids: ['site', 'blog'], reason: 'To read it.' })),
           (async () => {
-            const ask = await waitAsk(carol, `${carol.id}/phone`)
+            const ask = await waitAsk(carol, `${carol.id}/blog`)
             rid = ask.requester
             await ownerApi(carol, `/requesters/${rid}`, { status: 'revoked' })
           })(),
@@ -495,6 +495,7 @@ const carol = await signUp('Carol', 'Nguyen', [
   ['Site', 'https://carol.example.org', 'everyone'],
   ['Calendar', 'https://cal.example.org/carol', 'ask'],
   ['Phone', 'tel:+15550100', 'ask'],
+  ['Blog', 'https://blog.example.org/carol', 'ask'],
 ])
 
 // Two witnesses of three sign and the third never answers, which no tool call may notice.

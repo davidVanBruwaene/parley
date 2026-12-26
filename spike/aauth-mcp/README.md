@@ -55,7 +55,7 @@ The checks need no mission of their own. Each run proposes one and approves it a
 
 | Command | Case | Expected result |
 |---|---|---|
-| `npm run check` | All thirteen cases below, in order, under one fresh mission, then checks that each disclosure under it carries the signed request and an auth token `jti` the person server logged issuing, that each server's whole log matches the checkpoint it signs, that every answer carried a receipt for its own entry, and that each receipt checks out without the log through the server's Merkle proofs | `✓ binding`, two `✓ checkpoint` lines, `✓ receipts`, `✓ proofs` and `all 13 passed` |
+| `npm run check` | All fourteen cases below, in order, under one fresh mission, then checks that each disclosure under it carries the signed request and an auth token `jti` the person server logged issuing, that each server's whole log matches the checkpoint it signs, that every answer carried a receipt for its own entry, and that each receipt checks out without the log through the server's Merkle proofs | `✓ binding`, two `✓ checkpoint` lines, `✓ receipts`, `✓ proofs` and `all 14 passed` |
 | `node client-check.mjs everyone` | Two Everyone items | Both come back |
 | `node client-check.mjs ask` | An Ask-me item | The call waits; the script answers as Alice (approve) through `/api`; the item comes back |
 | `node client-check.mjs deny` | An Ask-me item | Same, but Alice denies; the item is `declined` |
@@ -168,7 +168,7 @@ To serve a running store:
 STORE_URL=http://127.0.0.1:8790 STORE_INTERNAL_TOKEN=<the store's token> npm run world
 ```
 
-`npm run check:network` needs no world or store running. It starts a store with a temporary database on port 4690 and a world on 4601 to 4603. It registers Alice, Bob and Carol with the store's software passkey, and runs thirteen cases as Bob's agent, with Alice and Carol answering at `/api`. Run `npm ci` in `store/` first.
+`npm run check:network` needs no world or store running. It starts a store with a temporary database on port 4690 and a world on 4601 to 4603. It registers Alice, Bob and Carol with the store's software passkey, and runs nineteen cases as Bob's agent, with Alice and Carol answering at `/api`. Run `npm ci` in `store/` first.
 
 ## The hosted MCP endpoint
 

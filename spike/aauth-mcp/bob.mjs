@@ -4,6 +4,7 @@ import { decodeJwt } from 'jose'
 import { consoleToken, openBobState, tokenMatches } from './bob-state.mjs'
 import { AGENT, PORTS, PS } from './config.mjs'
 import { decide } from '../../supervisor/decide.mjs'
+import { applyRules } from '../../supervisor/rules.mjs'
 import { isMain, json, listen, logger, readBody, short } from './http.mjs'
 import { CHECKPOINT_PATH, CONSISTENCY_PATH, INCLUSION_PATH, checkpointBody, proofAnswer } from './checkpoint.mjs'
 import { agentIdentityKey, logKey } from './keys.mjs'
@@ -92,6 +93,9 @@ function metadata(res) {
   }, { 'cache-control': 'public, max-age=300' })
 }
 
+const MAX_DESCRIPTION = 4000
+const MAX_LISTED = 20
+
 async function createMission(req, res, url, raw) {
   const who = await agentOf(req, url, raw)
   if (who.error) return unsigned(res, who)
@@ -99,11 +103,19 @@ async function createMission(req, res, url, raw) {
   if (typeof body?.description !== 'string' || !body.description.trim()) {
     return problem(res, 400, 'invalid_request', 'description is required')
   }
+  if (body.description.length > MAX_DESCRIPTION) return problem(res, 400, 'invalid_request', `description runs over ${MAX_DESCRIPTION} characters`)
+  const resources = Array.isArray(body.resources) ? body.resources : []
+  const bad = resources.map(badResource).find(Boolean)
+  if (bad) return problem(res, 400, 'invalid_request', bad)
+  const tools = Array.isArray(body.tools) ? body.tools : []
+  if (resources.length > MAX_LISTED || tools.length > MAX_LISTED || tools.some(t => typeof t?.name !== 'string' || !/^[\w.:/-]{1,100}$/.test(t.name))) {
+    return problem(res, 400, 'invalid_request', `a mission names at most ${MAX_LISTED} resources and ${MAX_LISTED} tools, each tool by a name of letters, digits and . : / - _`)
+  }
   const m = state.propose({
     agent: who.agent,
     description: body.description.trim(),
-    tools: Array.isArray(body.tools) ? body.tools.filter(t => typeof t?.name === 'string') : undefined,
-    resources: Array.isArray(body.resources) ? body.resources.filter(r => typeof r === 'string') : undefined,
+    tools: tools.length ? tools : undefined,
+    resources: resources.length ? resources : undefined,
     request: who.request,
   })
   const owner = state.ownerOf(who.agent)
@@ -156,12 +168,15 @@ async function supervise(m, agent, resource, scopes, justification, bound = {}) 
   const verdicts = []
   for (const scope of scopes) {
     const act = { type: 'token_request', agent, resource, scope, ...(justification ? { justification } : {}) }
+    const waiting = () => state.waiting(m.id).flatMap(r => r.acts ?? [])
     // context is access to the resource itself, which the mission's resources settle; decide() judges the items.
-    const d = scope.startsWith('item:')
-      ? await decide({ mission, act, log: state.missionLog(m.s256) }, opts)
+    let d = scope.startsWith('item:')
+      ? await decide({ mission, act, log: state.missionLog(m.s256), waiting: waiting() }, opts)
         .catch(err => ({ decision: 'REVIEW', by: 'rule', rule: 'supervisor_failed', p: null, model: null, reason: `the supervisor failed (${err.message}), so ${nameOf(m)} decides` }))
       : { decision: named ? 'ALLOW' : 'REVIEW', by: 'rule', rule: named ? 'resource_named' : 'resource_not_named', p: null, model: null,
           reason: named ? 'the mission names this resource' : 'the mission does not name this resource' }
+    // The member may have answered while the model was thinking, and their answer wins.
+    if (d.by !== 'rule') d = applyRules({ mission: { ...mission, status: m.status }, act, log: state.missionLog(m.s256), waiting: waiting() }) ?? d
     verdicts.push({ scope, act, ...d })
     state.record({ mission: m.id, mission_s256: m.s256, event: 'supervised', act, ...d, ...bound })
   }
@@ -204,7 +219,9 @@ async function authToken(req, res, url, raw) {
   }
   const args = { rt, presentedExp: p.presented.exp, agentJwk: who.jwk, name: m.person.name, m }
   if (decision === 'ALLOW') return issue(res, args)
-  const r = state.openReview({ mission: m, agent: who.agent, resource: rt.iss, scopes: fresh, acts: verdicts.map(x => x.act), justification, verdicts })
+  // The same request asked again keeps the card its member already has; the newest request token is the one answered.
+  const same = state.waiting(m.id).find(r => r.resource === rt.iss && r.justification === justification && [...r.scopes].sort().join(' ') === [...fresh].sort().join(' '))
+  const r = same ?? state.openReview({ mission: m, agent: who.agent, resource: rt.iss, scopes: fresh, acts: verdicts.map(x => x.act), justification, verdicts })
   held.set(r.id, args)
   log(`holding [${fresh.join(' ')}] until ${nameOf(m)} answers in the console`)
   json(res, 202, { status: 'pending' }, reviewHeaders(r))

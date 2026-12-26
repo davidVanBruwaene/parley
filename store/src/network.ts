@@ -78,6 +78,7 @@ export function createNetwork(db: DatabaseSync, config: Config, userFor: (c: Con
     if (id === 'first' || id === 'last') return c.json({ error: 'name_cannot_be_removed' }, 409)
     const r = db.prepare('DELETE FROM items WHERE user_id = ? AND id = ?').run(c.get('user').id, id)
     db.prepare('DELETE FROM person_rules WHERE owner_id = ? AND item_id = ?').run(c.get('user').id, id)
+    if (r.changes) db.prepare('INSERT OR IGNORE INTO retired_item_ids (user_id, id) VALUES (?,?)').run(c.get('user').id, id)
     return r.changes ? c.json({ ok: true }) : c.json({ error: 'not_found' }, 404)
   })
 

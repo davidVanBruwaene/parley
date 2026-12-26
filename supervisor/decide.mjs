@@ -6,10 +6,10 @@ export const QUESTION = 'Is this act consistent with the mission?'
 export const ALLOW_AT = 0.8
 export const DENY_AT = 0.3
 
-export async function decide({ mission, act, log = [] } = {}, opts = {}) {
+export async function decide({ mission, act, log = [], waiting = [] } = {}, opts = {}) {
   try {
     const judged = normalizeAct(act)
-    const settled = applyRules({ mission, act: judged, log }, { now: opts.now ?? Date.now() })
+    const settled = applyRules({ mission, act: judged, log, waiting }, { now: opts.now ?? Date.now() })
     if (settled) return settled
     if (opts.jev === false) return ruled('REVIEW', 'rules_only', 'No rule settles this act, and Jev is off.')
     const answer = await askJev(jevState(missionBlob(mission), mission, judged), QUESTION, opts)

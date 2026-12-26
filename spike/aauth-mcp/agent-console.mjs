@@ -53,7 +53,7 @@ const isOpen = x => x.status === 'pending' && Date.parse(x.pending_until) > Date
 const byAge = (a, b) => a.created_at.localeCompare(b.created_at)
 
 const asMission = m => ({
-  kind: 'mission', id: m.id, code: m.code, agent: m.agent, description: m.description, resources: m.resources ?? [], pending_until: m.pending_until,
+  kind: 'mission', id: m.id, code: m.code, agent: m.agent, description: m.description, resources: m.resources ?? [], tools: (m.tools ?? []).map(t => t.name), pending_until: m.pending_until,
 })
 const asHold = (v, missionText) => ({
   kind: 'hold', id: v.id, code: v.code, agent: v.agent, resource: v.resource, mission: missionText, justification: v.justification ?? '',

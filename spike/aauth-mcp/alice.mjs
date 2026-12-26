@@ -302,9 +302,9 @@ function contextServer({ auth, requester, agent, scopes, refused, request }) {
     title: `Search ${first}'s context`,
     description: `Returns items of ${ownerName}'s context, by id or by words matched against their labels. With neither, returns the shared items. For items ${first} must answer, the call waits up to ${ASK_WAIT_MS / 1000} s; call again later for any still pending. Say why you need them in reason: ${first} reads it. In the answer, declined means ${first} said no; refused means your own person server refused the item under your mission, and ${first} was never asked.`,
     inputSchema: {
-      ids: z.array(z.string()).optional().describe('Item ids from get_context_schema'),
-      query: z.string().optional().describe('Words to match against item labels'),
-      reason: z.string().optional().describe(`Why you need these items; ${first} sees it when asked`),
+      ids: z.array(z.string().max(200)).max(60).optional().describe('Item ids from get_context_schema'),
+      query: z.string().max(500).optional().describe('Words to match against item labels'),
+      reason: z.string().max(2000).optional().describe(`Why you need these items; ${first} sees it when asked`),
     },
   }, ({ ids, query, reason }) => answerSearch({ requester, agent, mission, scopes, refused, ids, query, reason, list: aliceOnly, reread: () => ({ items: state.visible(requester.id) }), request }))
   return server
@@ -318,7 +318,7 @@ function networkServer({ auth, requester, member, agent, scopes, refused, reques
   server.registerTool('find_people', {
     title: 'Find people in the network',
     description: 'Finds members of the people network by name, or by words in what they share with everyone. Lists each person\'s items without their values: "shared" items come back at once from search_context; for "ask" items the person is asked first.',
-    inputSchema: { query: z.string().optional().describe('A name, or words to match; leave it out to list everyone you can see') },
+    inputSchema: { query: z.string().max(500).optional().describe('A name, or words to match; leave it out to list everyone you can see') },
   }, async ({ query }) => {
     if (!member) return notMember()
     const access = (owner, i, rule) => {
@@ -349,9 +349,9 @@ function networkServer({ auth, requester, member, agent, scopes, refused, reques
     description: `Returns items one member of the network shares, by id or by words matched against their labels. With neither, returns their shared items. Take the person id from find_people. For items the person must answer, the call waits up to ${ASK_WAIT_MS / 1000} s; call again later for any still pending. Say why you need them in reason: the person reads it. In the answer, declined means the person said no; refused means your own person server refused the item under your mission, and the person was never asked.`,
     inputSchema: {
       person: z.string().describe('The person id from find_people'),
-      ids: z.array(z.string()).optional().describe('Item ids from find_people'),
-      query: z.string().optional().describe('Words to match against item labels'),
-      reason: z.string().optional().describe('Why you need these items; the person sees it when asked'),
+      ids: z.array(z.string().max(200)).max(60).optional().describe('Item ids from find_people'),
+      query: z.string().max(500).optional().describe('Words to match against item labels'),
+      reason: z.string().max(2000).optional().describe('Why you need these items; the person sees it when asked'),
     },
   }, async ({ person, ids, query, reason }) => {
     if (!member) return notMember()
@@ -368,7 +368,7 @@ function networkServer({ auth, requester, member, agent, scopes, refused, reques
       label: z.string().optional().describe('The new item\'s label, such as LinkedIn; required to add, ignored when changing'),
       value: z.string().optional().describe('The link: https://..., mailto:... or tel:...'),
       rule: z.enum(RULES).optional().describe('Who sees it: everyone, ask or only_me'),
-      reason: z.string().optional().describe('Why you are making this change; your person reads it'),
+      reason: z.string().max(2000).optional().describe('Why you are making this change; your person reads it'),
     },
   }, async ({ id, label, value, rule, reason }) => {
     if (!member) return notMember()

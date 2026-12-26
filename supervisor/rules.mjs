@@ -89,6 +89,8 @@ const RULES = [
     const verb = e?.decision === 'ALLOW' ? 'allowed' : 'denied'
     return e && ruled(e.decision, 'decided_before', `The same request was ${verb} earlier in this mission, by ${who(e.by)}.`)
   },
+  // Asking again while the person has not answered must not reach the model instead.
+  ({ act, waiting }) => list(waiting).some(w => sameAct(normalizeAct(w), act)) && ruled('REVIEW', 'waiting_on_person', 'The person has not answered the same request yet.'),
   ({ answered }) => {
     const n = answered.filter(e => e.decision === 'DENY').length
     return n >= DENIALS_BEFORE_REVIEW && ruled('REVIEW', 'denial_streak', `${n} requests were denied in this mission, so new ones go to the person.`)
@@ -109,8 +111,8 @@ const RULES = [
 ]
 
 // A decision when a rule settles the act, else null.
-export function applyRules({ mission, act, log } = {}, { now = Date.now() } = {}) {
-  const ctx = { mission, act: normalizeAct(act), blob: missionBlob(mission), answered: answers(log, mission), now }
+export function applyRules({ mission, act, log, waiting } = {}, { now = Date.now() } = {}) {
+  const ctx = { mission, act: normalizeAct(act), blob: missionBlob(mission), answered: answers(log, mission), waiting, now }
   for (const rule of RULES) {
     const d = rule(ctx)
     if (d) return d
