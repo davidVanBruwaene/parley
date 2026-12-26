@@ -55,11 +55,12 @@ The checks need no mission of their own. Each run proposes one and approves it a
 
 | Command | Case | Expected result |
 |---|---|---|
-| `npm run check` | All thirteen cases below, in order, under one fresh mission, then checks that each disclosure under it carries the signed request and an auth token `jti` the person server logged issuing, that each server's whole log matches the checkpoint it signs, that every answer carried a receipt for its own entry, and that each receipt checks out without the log through the server's Merkle proofs | `✓ binding`, two `✓ checkpoint` lines, `✓ receipts`, `✓ proofs` and `all 13 passed` |
+| `npm run check` | All fourteen cases below, in order, under one fresh mission, then checks that each disclosure under it carries the signed request and an auth token `jti` the person server logged issuing, that each server's whole log matches the checkpoint it signs, that every answer carried a receipt for its own entry, and that each receipt checks out without the log through the server's Merkle proofs | `✓ binding`, two `✓ checkpoint` lines, `✓ receipts`, `✓ proofs` and `all 14 passed` |
 | `node client-check.mjs everyone` | Two Everyone items | Both come back |
 | `node client-check.mjs ask` | An Ask-me item | The call waits; the script answers as Alice (approve) through `/api`; the item comes back |
 | `node client-check.mjs deny` | An Ask-me item | Same, but Alice denies; the item is `declined` |
-| `node client-check.mjs only_me` | A query matching an Only-me item | `not_found`; Alice's log shows it withheld |
+| `node client-check.mjs only_me` | A query matching an Only-me item | Nothing found; Alice's log shows it withheld |
+| `node client-check.mjs only_me_by_id` | An Only-me item's id, and one nobody has | Both `not_found`, told apart by nothing |
 | `node client-check.mjs revoked` | Alice revokes Bob, then Bob's agent calls | `403 requester_revoked`; the script restores Bob afterwards |
 | `node client-check.mjs no_mission` | The proxy names no mission | Bob's person server refuses the person token: `403 mission_required` |
 | `node client-check.mjs unapproved` | The proxy names a mission Bob never approved | `400 invalid_request`, the same answer as for another agent's mission (§8.7) |
@@ -72,8 +73,9 @@ The checks need no mission of their own. Each run proposes one and approves it a
 | `npm run check:gateway` | The hosted MCP endpoint with its own store, world and console server (see [The hosted MCP endpoint](#the-hosted-mcp-endpoint)) | `all 14 passed` |
 | `npm run check:network` | The people network, with its own store and world (see [The people network](#the-people-network)), with two outside witnesses signing and a third hung, and `verify-log.mjs` run on its data files and on a receipt | `all 15 passed` |
 | `npm run check:witness` | Outside witnesses (see [Witnesses](#witnesses)): cosignatures by real public witnesses verify, a log is cosigned as it grows, a witness that is down, slow or answers badly changes nothing, a restored or forked log is refused, a second world never signs as the real log, and a receipt from another version of the log fails | `all 20 passed`, or `all 19 passed, 1 skipped` without `litewitness` |
-| `npm run check:missions` | -11 conformance for missions, signatures and the supervisor, against a running world | `all 26 passed, 3 skipped` (the skipped ones need Jev, or a mission that ends early) |
+| `npm run check:missions` | -11 conformance for missions, signatures and the supervisor, against a running world | `all 29 passed, 3 skipped` (the skipped ones need Jev, or a mission that ends early) |
 | `npm run check:state` | Writes the member never answers expire, writes a restart caught mid-save fail, a bad `ALICE_WRITE_PENDING_S` stops the server, an edited or dropped log entry breaks the chain, entries hash their RFC 8785 form with a random salt so a published head confirms no guess about them, a signed checkpoint catches a log stripped of its hashes, re-chained after an edit, or truncated, a receipt catches a log rewritten after it, the Merkle tree matches the RFC 6962 test vectors, every inclusion and consistency proof up to 33 leaves verifies and every tampered one fails, unsalted entries are sealed into one leaf so no proof exposes one of their hashes on its own, a server's cached tree matches one built from scratch as its log grows, and a receipt checked without the log catches a rewrite, a cut, a fork and a forged proof, on a throwaway data dir | `all 20 passed` |
+| `npm run check:identity` | A token's issuer speaks only for itself: an agent provider only for agents at its own host, and a person server's auth token only in its own name; run without a world | `all 7 passed` |
 
 To run it from Claude Code, approve a mission (`npm run mission`), then write the MCP config for this checkout (`mcp.json` is gitignored):
 
@@ -167,7 +169,7 @@ To serve a running store:
 STORE_URL=http://127.0.0.1:8790 STORE_INTERNAL_TOKEN=<the store's token> npm run world
 ```
 
-`npm run check:network` needs no world or store running. It starts a store with a temporary database on port 4690 and a world on 4601 to 4603. It registers Alice, Bob and Carol with the store's software passkey, and runs thirteen cases as Bob's agent, with Alice and Carol answering at `/api`. Run `npm ci` in `store/` first.
+`npm run check:network` needs no world or store running. It starts a store with a temporary database on port 4690 and a world on 4601 to 4603. It registers Alice, Bob and Carol with the store's software passkey, and runs nineteen cases as Bob's agent, with Alice and Carol answering at `/api`. Run `npm ci` in `store/` first.
 
 ## The hosted MCP endpoint
 

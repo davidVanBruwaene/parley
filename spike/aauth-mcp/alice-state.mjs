@@ -55,11 +55,11 @@ export function openState(seedUrl) {
   const key = item => item.item_id ?? item.id
 
   function resolve(rid, { ids, query } = {}, all = s.items) {
-    const items = new Map(), hiddenIds = new Set(), unknown = []
+    const items = new Map(), hiddenIds = new Set(), named = Array.isArray(ids) ? ids.filter(i => typeof i === 'string') : []
     const add = item => (hidden(rid, item) ? hiddenIds.add(key(item)) : items.set(item.id, item))
-    for (const id of Array.isArray(ids) ? ids.filter(i => typeof i === 'string') : []) {
+    for (const id of named) {
       const item = all.find(i => key(i) === id)
-      item ? add(item) : unknown.push(id)
+      if (item) add(item)
     }
     const words = (typeof query === 'string' ? query : '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1)
     for (const item of all) {
@@ -67,7 +67,9 @@ export function openState(seedUrl) {
       if (words.some(w => text.includes(w))) add(item)
     }
     if (!(Array.isArray(ids) && ids.length) && !words.length) for (const item of all) if (shared(rid, item)) items.set(item.id, item)
-    return { items: [...items.values()], hidden: [...hiddenIds], unknown }
+    const found = new Set([...items.values()].map(key))
+    // absent is what the requester is told: only ids it named itself, hidden and unknown alike, in its own order. hidden is for the owner's log.
+    return { items: [...items.values()], hidden: [...hiddenIds], absent: [...new Set(named)].filter(id => !found.has(id)) }
   }
 
   // Where one requested item stands for this requester and mission; raises an ask if Alice has not been asked yet.
@@ -164,8 +166,9 @@ export function openState(seedUrl) {
     // An agent's change to its own member's item, held until the member answers in the console.
     proposeWrite(x) {
       expireWrites()
-      // A saved write answers a repeat only briefly, so the same change made again later is made again.
-      const live = w => w.status === 'pending' || w.status === 'approved' || (w.status === 'saved' && Date.parse(w.saved_at) > Date.now() - 15 * 60_000)
+      // A saved write answers a repeat only briefly, and only while the item still reads that way.
+      const stands = !!x.before && x.before.value === x.after.value && x.before.rule === x.after.rule
+      const live = w => w.status === 'pending' || w.status === 'approved' || (stands && w.status === 'saved' && Date.parse(w.saved_at) > Date.now() - 15 * 60_000)
       const found = s.writes.findLast(w => sameWrite(w, x) && live(w))
       if (found) return found
       const at = Date.now()
@@ -212,10 +215,13 @@ export function openState(seedUrl) {
     decideAsks(decisions, owner) {
       const asks = decisions.map(d => ({ d, ask: s.asks.find(a => a.id === d.id && (owner === undefined || a.owner === owner)) }))
       const missing = asks.filter(a => !a.ask).map(a => a.d.id)
-      if (missing.length) return { missing }
-      for (const { d, ask } of asks) applyDecision(ask, d.decision, !!d.remember)
+      if (missing.length) return { missing, answered: [] }
+      // An answer already given stands: a console left open elsewhere must not reverse it.
+      const answered = asks.filter(({ d, ask }) => ask.status !== 'pending' && ask.status !== (d.decision === 'approve' ? 'approved' : 'denied')).map(a => a.ask)
+      if (answered.length) return { missing, answered }
+      for (const { d, ask } of asks) if (ask.status === 'pending' || d.remember) applyDecision(ask, d.decision, !!d.remember)
       changed()
-      return { missing }
+      return { missing, answered }
     },
 
     // With an owner, revocation is that owner's alone: it lands in revoked_by and denies only their pending asks.
@@ -226,7 +232,8 @@ export function openState(seedUrl) {
         const others = (r.revoked_by ?? []).filter(o => o !== owner)
         r.revoked_by = status === 'revoked' ? [...others, owner] : others
       } else if (status) r.status = status
-      if (label) r.label = label
+      // The label is shared by every owner, so one owner cannot set it.
+      if (label && owner === undefined) r.label = label
       if (status === 'revoked') {
         for (const a of s.asks) {
           if (a.requester === id && a.status === 'pending' && (owner === undefined || a.owner === owner)) applyDecision(a, 'deny', false, 'revoked')
@@ -264,7 +271,7 @@ export function openState(seedUrl) {
       const involved = new Set([...asks.map(a => a.requester), ...disclosures.map(d => d.requester)])
       const requesters = s.requesters
         .filter(r => involved.has(r.id) || r.revoked_by?.includes(owner))
-        .map(({ revoked_by, remembered, ...r }) => ({
+        .map(({ revoked_by, remembered, ps, sub, ...r }) => ({
           ...r,
           status: revoked_by?.includes(owner) ? 'revoked' : 'active',
           remembered: Object.fromEntries(Object.entries(remembered ?? {}).filter(([k]) => k.startsWith(`${owner}/`))),

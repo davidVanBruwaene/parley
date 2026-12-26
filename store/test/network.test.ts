@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createApp } from '../src/app.ts'
-import { inviteUsable } from '../src/people.ts'
+import { openDb } from '../src/db.ts'
+import { applyInvite, createInvite, inviteUsable } from '../src/people.ts'
 import type { InviteRow } from '../src/people.ts'
 import { SoftPasskey } from './authenticator.ts'
 import type { Config } from '../src/config.ts'
@@ -198,6 +199,20 @@ test('items: links only, names stay, rules can change', async () => {
   assert.equal((await alice.call('DELETE', '/me/items/mail-2')).status, 200)
   const items = (await alice.call('GET', '/me/items')).json
   assert.deepEqual(items.map((i: Json) => [i.id, i.rule]), [['first', 'everyone'], ['last', 'everyone'], ['mail', 'everyone']])
+  // Answers given about a deleted item must not apply to a new one.
+  assert.equal((await alice.call('DELETE', '/me/items/mail')).status, 200)
+  assert.equal((await alice.call('POST', '/me/items', { label: 'Mail', value: 'mailto:new@example.com' })).json.id, 'mail-3')
+})
+
+test('an invite read before it was used up or revoked is not applied', () => {
+  const db = openDb(':memory:')
+  for (const id of ['a', 'b', 'c']) db.prepare('INSERT INTO users (id, display_name, first_name, last_name, created_at) VALUES (?,?,?,?,0)').run(id, id, id, id)
+  const once = createInvite(db, 'a', { kind: 'personal' }) as InviteRow
+  assert.equal(applyInvite(db, once, 'b').applied, true)
+  assert.equal(applyInvite(db, once, 'c').applied, false)
+  const revoked = createInvite(db, 'a', { kind: 'personal' }) as InviteRow
+  db.prepare('UPDATE invites SET revoked = 1 WHERE id = ?').run(revoked.id)
+  assert.equal(applyInvite(db, revoked, 'c').applied, false)
 })
 
 test('the MCP server can search and read an owner’s items on behalf of a member, with a token', async () => {

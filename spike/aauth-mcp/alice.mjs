@@ -165,21 +165,31 @@ async function receiptFor(index) {
 }
 
 // search_context for one owner's items: alice.json's, or a member's from the store.
-async function answerSearch({ requester, agent, mission, scopes, refused, ids, query, reason, list, request }) {
+async function answerSearch({ requester, agent, mission, scopes, refused, ids, query, reason, list, reread, request }) {
   const key = item => item.item_id ?? item.id
+  const revoked = () => state.requester(requester.id)?.status === 'revoked' || (list.owner && state.revokedBy(requester.id, list.owner))
+  if (revoked()) return failure('requester_revoked', `${list.first} has revoked access for this requester.`)
   const found = state.resolve(requester.id, { ids, query }, list.items)
-  const results = found.items.map(item => ({
+  const judge = item => ({
     item,
     ...(item.rule === 'everyone' || scopes.includes(itemScope(item))
       ? state.decision(requester.id, mission, item, { agent, reason })
       : { state: refused.has(itemScope(item)) ? 'refused' : 'unscoped' }),
-  }))
+  })
+  let results = found.items.map(judge)
 
   const pending = results.filter(r => r.state === 'pending')
   if (pending.length) {
     log(`asking ${list.first} about [${pending.map(r => key(r.item)).join(', ')}] for ${requester.label}; holding the call up to ${ASK_WAIT_MS / 1000}s`)
     await state.waitDecided(pending.map(r => r.ask.id), ASK_WAIT_MS)
-    for (const r of pending) Object.assign(r, state.decision(requester.id, mission, r.item, { agent, reason }))
+    // The owner may have edited, hidden or deleted items, or revoked the requester, while the call was held; what leaves is the item as it is now.
+    const now = (await reread())?.items ?? []
+    if (revoked()) return failure('requester_revoked', `${list.first} has revoked access for this requester.`)
+    results = results.map(r => {
+      const item = now.find(i => i.id === r.item.id)
+      if (item && !state.hidden(requester.id, item)) return judge(item)
+      return r.ask?.status === 'denied' ? { ...r, state: 'denied', by: r.ask.decided_by } : { item: r.item, state: 'gone', by: 'hidden' }
+    })
   }
 
   const idsIn = st => results.filter(r => r.state === st).map(r => key(r.item))
@@ -191,7 +201,7 @@ async function answerSearch({ requester, agent, mission, scopes, refused, ids, q
     pending: idsIn('pending'),
     declined: idsIn('denied'),
     refused: idsIn('refused'),
-    not_found: [...found.hidden, ...found.unknown, ...idsIn('unscoped')],
+    not_found: [...found.absent, ...idsIn('unscoped'), ...idsIn('gone')],
   }
   const notes = [
     out.pending.length && `${list.first} has not answered about ${out.pending.join(', ')} yet. Call search_context with those ids again later.`,
@@ -212,7 +222,7 @@ async function answerSearch({ requester, agent, mission, scopes, refused, ids, q
     tool: 'search_context',
     query: [query, ...(ids ?? [])].filter(Boolean).join(', '),
     disclosed: Object.keys(shared),
-    withheld: [...out.declined, ...out.pending, ...out.refused, ...found.hidden],
+    withheld: [...out.declined, ...out.pending, ...out.refused, ...found.hidden, ...idsIn('gone')],
     decided_by: [...new Set(results.map(r => r.by).filter(Boolean))].join(', ') || 'rule',
     reason: reason ?? '',
     decisions,
@@ -235,7 +245,8 @@ async function saveWrite(w) {
   if (w.before && (current.value !== w.before.value || current.network_rule !== w.before.rule)) return { error: 'item_changed' }
   // The store compares again as it saves, since the member may edit or delete the item after it was read here.
   const expected = { value: current.value, rule: current.network_rule }
-  return people.changeItem(w.owner, w.item_id, { value: w.after.value, rule: w.after.rule, expected })
+  // The store refuses any value for a name, so an unchanged one is left out.
+  return people.changeItem(w.owner, w.item_id, { ...(w.after.value !== current.value ? { value: w.after.value } : {}), rule: w.after.rule, expected })
     .catch(err => { if (err.code === 'not_found') return { error: 'item_gone' }; throw err })
 }
 
@@ -261,9 +272,9 @@ async function applyWrite(w) {
 
 const writtenId = w => w.saved_id ?? w.item_id ?? null
 
-// A saved or failed write was logged, so its answer carries a receipt for that entry; repeats of the write get the same one.
-async function writeAnswer(w) {
-  const item = { id: writtenId(w), label: w.after.label, value: w.after.value, rule: w.after.rule }
+// A saved or failed write was logged, so its answer carries that entry's receipt. A link the agent did not send is left out: the item may be Only me.
+async function writeAnswer(w, sent) {
+  const item = { id: writtenId(w), label: w.after.label, ...(sent ? { value: w.after.value } : {}), rule: w.after.rule }
   const r = w.status === 'saved' || w.status === 'failed' ? await receiptFor(state.disclosureLog().findLastIndex(d => d.write_id === w.id)) : {}
   if (w.status === 'saved') return text({ status: 'saved', write_id: w.id, item, ...r })
   if (w.status === 'denied') return text({ status: 'declined', write_id: w.id, item, note: 'Your member declined this change.' })
@@ -291,11 +302,11 @@ function contextServer({ auth, requester, agent, scopes, refused, request }) {
     title: `Search ${first}'s context`,
     description: `Returns items of ${ownerName}'s context, by id or by words matched against their labels. With neither, returns the shared items. For items ${first} must answer, the call waits up to ${ASK_WAIT_MS / 1000} s; call again later for any still pending. Say why you need them in reason: ${first} reads it. In the answer, declined means ${first} said no; refused means your own person server refused the item under your mission, and ${first} was never asked.`,
     inputSchema: {
-      ids: z.array(z.string()).optional().describe('Item ids from get_context_schema'),
-      query: z.string().optional().describe('Words to match against item labels'),
-      reason: z.string().optional().describe(`Why you need these items; ${first} sees it when asked`),
+      ids: z.array(z.string().max(200)).max(60).optional().describe('Item ids from get_context_schema'),
+      query: z.string().max(500).optional().describe('Words to match against item labels'),
+      reason: z.string().max(2000).optional().describe(`Why you need these items; ${first} sees it when asked`),
     },
-  }, ({ ids, query, reason }) => answerSearch({ requester, agent, mission, scopes, refused, ids, query, reason, list: aliceOnly, request }))
+  }, ({ ids, query, reason }) => answerSearch({ requester, agent, mission, scopes, refused, ids, query, reason, list: aliceOnly, reread: () => ({ items: state.visible(requester.id) }), request }))
   return server
 }
 
@@ -307,7 +318,7 @@ function networkServer({ auth, requester, member, agent, scopes, refused, reques
   server.registerTool('find_people', {
     title: 'Find people in the network',
     description: 'Finds members of the people network by name, or by words in what they share with everyone. Lists each person\'s items without their values: "shared" items come back at once from search_context; for "ask" items the person is asked first.',
-    inputSchema: { query: z.string().optional().describe('A name, or words to match; leave it out to list everyone you can see') },
+    inputSchema: { query: z.string().max(500).optional().describe('A name, or words to match; leave it out to list everyone you can see') },
   }, async ({ query }) => {
     if (!member) return notMember()
     const access = (owner, i, rule) => {
@@ -338,15 +349,15 @@ function networkServer({ auth, requester, member, agent, scopes, refused, reques
     description: `Returns items one member of the network shares, by id or by words matched against their labels. With neither, returns their shared items. Take the person id from find_people. For items the person must answer, the call waits up to ${ASK_WAIT_MS / 1000} s; call again later for any still pending. Say why you need them in reason: the person reads it. In the answer, declined means the person said no; refused means your own person server refused the item under your mission, and the person was never asked.`,
     inputSchema: {
       person: z.string().describe('The person id from find_people'),
-      ids: z.array(z.string()).optional().describe('Item ids from find_people'),
-      query: z.string().optional().describe('Words to match against item labels'),
-      reason: z.string().optional().describe('Why you need these items; the person sees it when asked'),
+      ids: z.array(z.string().max(200)).max(60).optional().describe('Item ids from find_people'),
+      query: z.string().max(500).optional().describe('Words to match against item labels'),
+      reason: z.string().max(2000).optional().describe('Why you need these items; the person sees it when asked'),
     },
   }, async ({ person, ids, query, reason }) => {
     if (!member) return notMember()
     const list = await listing(person, member)
     if (!list) return failure('unknown_person', `No member ${person} in the network.`)
-    return answerSearch({ requester, agent, mission, scopes, refused, ids, query, reason, list, request })
+    return answerSearch({ requester, agent, mission, scopes, refused, ids, query, reason, list, reread: () => listing(person, member), request })
   })
 
   server.registerTool('update_context', {
@@ -357,7 +368,7 @@ function networkServer({ auth, requester, member, agent, scopes, refused, reques
       label: z.string().optional().describe('The new item\'s label, such as LinkedIn; required to add, ignored when changing'),
       value: z.string().optional().describe('The link: https://..., mailto:... or tel:...'),
       rule: z.enum(RULES).optional().describe('Who sees it: everyone, ask or only_me'),
-      reason: z.string().optional().describe('Why you are making this change; your person reads it'),
+      reason: z.string().max(2000).optional().describe('Why you are making this change; your person reads it'),
     },
   }, async ({ id, label, value, rule, reason }) => {
     if (!member) return notMember()
@@ -378,13 +389,13 @@ function networkServer({ auth, requester, member, agent, scopes, refused, reques
     })
     if (w.status === 'pending' && quiet) {
       const d = state.decideWrite(w.id, 'approve')
-      return writeAnswer(d.status === 'approved' ? await applyWrite(d) : d)
+      return writeAnswer(d.status === 'approved' ? await applyWrite(d) : d, value !== undefined)
     }
     if (w.status === 'pending') {
       log(`asking ${short(member)} to confirm ${w.item_id ? `a change to ${w.item_id}` : `a new item ${after.label}`}; holding the call up to ${ASK_WAIT_MS / 1000}s`)
       await state.waitWrite(w.id, ASK_WAIT_MS)
     }
-    return writeAnswer(state.write(w.id))
+    return writeAnswer(state.write(w.id), value !== undefined)
   })
   return server
 }
@@ -454,8 +465,8 @@ async function consoleApi(req, res, url, token) {
     const w = state.decideWrite(id, body.decision, owner)
     log(`${who} ${body.decision === 'approve' ? 'approved' : 'declined'} write ${id}`)
     const done = w.status === 'approved' ? await applyWrite(w) : w
-    if (done.status === 'failed' && WRITE_FAILURES[done.error]) {
-      return reply(409, { error: done.error, status: 'failed', error_description: WRITE_FAILURES[done.error], write: done })
+    if (done.status === 'failed') {
+      return reply(409, { error: done.error, status: 'failed', error_description: WRITE_FAILURES[done.error] ?? `Nothing was saved: ${done.error}. Your agent can ask again.`, write: done })
     }
     return reply(200, { ok: true, write: done, rev: state.rev() })
   }
@@ -465,8 +476,11 @@ async function consoleApi(req, res, url, token) {
     if (!Array.isArray(decisions) || !decisions.every(d => ['approve', 'deny'].includes(d?.decision))) {
       return bad('decision must be approve or deny')
     }
-    const { missing } = state.decideAsks(decisions, owner)
+    const { missing, answered } = state.decideAsks(decisions, owner)
     if (missing.length) return reply(404, { error: 'not_found', missing })
+    if (answered.length) {
+      return reply(409, { error: 'not_pending', error_description: `${answered.map(a => `${a.item_label} was already ${a.status}`).join('; ')}. Nothing was changed.` })
+    }
     log(`${who} decided: ${decisions.map(d => `${d.id} ${d.decision}${d.remember ? ' (remember)' : ''}`).join(', ')}`)
     return reply(200, { ok: true, rev: state.rev() })
   }

@@ -18,6 +18,12 @@ const covered = (req, label) => {
   try { return (parseDictionary(String(req.headers['signature-input'] ?? '')).get(label)?.[0] ?? []).map(([c]) => c) } catch { return [] }
 }
 
+const hostOf = url => { try { return new URL(url).hostname } catch { return undefined } }
+// The library checks a token against its own issuer's keys only: an issuer names just its own agents, and only a person server grants in its own name.
+const vouched = t => (t.type === 'agent' ? !!hostOf(t.iss) && /^aauth:[^@]+@([^@]+)$/.exec(t.sub ?? '')?.[1] === hostOf(t.iss)
+  : t.type === 'auth' ? !!t.iss && t.iss === t.ps
+  : true)
+
 // Returns { sig, token }, or { error, detail, signed, signatureError? } where signatureError is what a Signature-Error header names.
 export async function verifySignedRequest(req, url, raw, { resource, accept, typedBody = false }) {
   const signed = ['signature', 'signature-input', 'signature-key'].some(h => req.headers[h] !== undefined)
@@ -35,6 +41,7 @@ export async function verifySignedRequest(req, url, raw, { resource, accept, typ
   }
   try {
     const token = await verifyToken({ jwt: sig.jwt.raw, httpSignatureThumbprint: sig.thumbprint, resource, accept })
+    if (!vouched(token)) return { sig, error: 'invalid_token', detail: `${token.iss} may not speak for ${token.type === 'agent' ? token.sub : token.ps}`, signed }
     return { sig, token, request: requestBinding(req, url, sig, token) }
   } catch (err) {
     return { sig, error: err.code ?? 'invalid_token', detail: err.message, signed }

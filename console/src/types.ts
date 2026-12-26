@@ -53,7 +53,7 @@ export interface Write {
 }
 
 export interface State {
-  owner: { first_name: string; last_name: string }
+  owner: { id?: string; first_name: string; last_name: string }
   items: Item[]
   requesters: Requester[]
   asks: Ask[]

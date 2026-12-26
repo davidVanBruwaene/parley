@@ -115,5 +115,5 @@ export async function verifyPresentedToken(jwt, rt) {
   // A dropped mission_s256 is the stripping this check exists to catch, so absent against present fails both ways.
   if ((rt.mission_s256 || null) !== (payload.mission_s256 || null)) return fail('invalid_resource_token', 'resource_token mission_s256 does not match the presented token')
   if ((rt.tenant || null) !== (payload.tenant || null)) return fail('invalid_resource_token', 'resource_token tenant does not match the presented token')
-  return { presented: { kind, exp: payload.exp } }
+  return { presented: { kind, exp: payload.exp, jti: payload.jti } }
 }

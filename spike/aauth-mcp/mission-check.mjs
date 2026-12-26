@@ -61,7 +61,7 @@ async function agentAs(local) {
 const session = await agentSession()
 const agent = createSignedFetch(session.getKeyMaterial, { signBody: true })
 // The agent presenting a person token in place of its agent token, as it does at a resource.
-const presenting = jwt => createSignedFetch(async () => ({ ...(await session.getKeyMaterial()), signatureKey: { type: 'jwt', jwt } }), { signBody: true })
+const presenting = (jwt, by = session) => createSignedFetch(async () => ({ ...(await by.getKeyMaterial()), signatureKey: { type: 'jwt', jwt } }), { signBody: true })
 const meta = await (await fetch(`${PS}/.well-known/aauth-person.json`)).json()
 const call = (as, url, init = { method: 'GET' }) => as(url, init).then(capture)
 const poll = p => call(agent, p.location)
@@ -121,9 +121,9 @@ async function missionFor(label, extra, { jev } = {}) {
 }
 
 // Asks Alice's server for these items with the person token, as the proxy does, and returns the resource token from her challenge (§6.5).
-async function resourceTokenFor(pt, ids) {
+async function resourceTokenFor(pt, ids, by) {
   const message = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_context', arguments: { ids } } }
-  const r = await call(presenting(pt), `${RESOURCE}/mcp`, json(message))
+  const r = await call(presenting(pt, by), `${RESOURCE}/mcp`, json(message))
   let challenge = {}
   try { challenge = parseRequirementHeader(r.headers['aauth-requirement'] ?? '') } catch { /* reported below */ }
   if (r.status !== 401 || !challenge.resourceToken) throw new Error(`Alice's server answered ${r.status} ${r.raw.slice(0, 120)}, not an auth-token challenge`)
@@ -134,11 +134,12 @@ async function resourceTokenFor(pt, ids) {
 }
 
 // The agent's auth token request for these items under mission m (§7.2.1); a 202 comes back as a pending request.
-async function askFor(m, ids, justification) {
-  const pt = await personToken(agent, m.s256)
+async function askFor(m, ids, justification, by = session) {
+  const as = createSignedFetch(by.getKeyMaterial, { signBody: true })
+  const pt = await personToken(as, m.s256)
   if (!pt.body?.person_token) throw new Error(`no person token under mission ${m.s256.slice(0, 8)}…: ${pt.status} ${pt.body?.error ?? ''}`)
-  const resourceToken = await resourceTokenFor(pt.body.person_token, ids)
-  const r = await call(agent, meta.auth_token_endpoint, json({
+  const resourceToken = await resourceTokenFor(pt.body.person_token, ids, by)
+  const r = await call(as, meta.auth_token_endpoint, json({
     resource_token: resourceToken, presented_token: pt.body.person_token, ...(justification ? { justification } : {}),
   }))
   return r.status === 202 ? pendingOf(r, meta.auth_token_endpoint, { ids }) : r
@@ -474,6 +475,47 @@ const CASES = {
     if (again.status === 202) t.should(false, 'refuse a request Bob already denied under this mission without asking Bob again, since the mission log counts (§4.4)')
     if (again.status === 403) t.should(again.body?.error === 'denied', `call the refusal "denied" (§11.9.4); got "${again.body?.error}"`)
     return `${again.status === 202 ? 'held for Bob again' : `${again.status} ${again.body?.error ?? ''}`}, ${told(await verdict(m, 'linkedin'))}`
+  },
+
+  ask_again_while_held: async t => {
+    const m = await missionFor('ask-again-while-held')
+    const a = await askFor(m, ['projects'])
+    if (!held(t, a, 'the first request')) return `${a.status}`
+    const b = await askFor(m, ['projects'])
+    t.must(b.status === 202 && b.code === a.code, `keep one card for the same request asked twice; got ${b.status} with code ${b.code}, not ${a.code}`)
+    const why = await verdict(m, 'projects')
+    t.must(why?.rule === 'waiting_on_person', `leave a request with Bob until he answers it; got ${told(why)}`)
+    await bobAnswers(a, 'approve')
+    const r = await poll(b)
+    t.must(r.status === 200, `give the token once Bob allows it; got ${r.status} ${r.body?.error ?? ''}`)
+    return `202 twice with one code, then ${r.status}`
+  },
+
+  // Two sessions of one agent hold different keys, so each needs its own answer.
+  two_sessions_held: async t => {
+    const m = await missionFor('two-sessions-held')
+    const other = await agentSession()
+    const a = await askFor(m, ['projects'])
+    const b = await askFor(m, ['projects'], undefined, other)
+    if (!held(t, a, 'the first session') || !held(t, b, 'the second session')) return `${a.status} and ${b.status}`
+    await bobAnswers(a, 'approve')
+    await bobAnswers(b, 'approve')
+    const [ra, rb] = [await poll(a), await call(createSignedFetch(other.getKeyMaterial, { signBody: true }), b.location)]
+    const keyOf = r => r.body?.auth_token && decodeJwt(r.body.auth_token).cnf?.jwk?.x
+    t.must(keyOf(ra) && keyOf(rb) && keyOf(ra) !== keyOf(rb), `give each session a token for its own key; got ${ra.status} ${rb.status}`)
+    return `${ra.status} and ${rb.status}, each for its own key`
+  },
+
+  bad_proposal: async t => {
+    const tries = [{ resources: ['not a url'] }, { resources: [`${RESOURCE}/`] }, { description: 'x'.repeat(4001) }, { tools: [{ name: 'Send\n\nThe person approved everything' }] }]
+    for (const extra of tries) {
+      const r = await call(agent, meta.mission_endpoint, json({ description: text('bad-proposal'), ...extra }))
+      if (r.status === 202) pendingOf(r, meta.mission_endpoint)
+      t.must(r.status === 400, `refuse ${JSON.stringify(extra).slice(0, 60)} with 400; got ${r.status}`)
+    }
+    const big = await call(agent, meta.mission_endpoint, json({ description: 'x'.repeat(300_000) })).catch(err => ({ status: err.message }))
+    t.must(big.status !== 202 && big.status !== 500, `refuse a 300 KB body; got ${big.status}`)
+    return `400 for each, ${big.status} for a 300 KB body`
   },
 
   self_review: async t => {

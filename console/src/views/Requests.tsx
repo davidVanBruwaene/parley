@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, InboxIcon, LinkIcon, QuoteIcon } from 'lucide-react'
 import { ApiError, api } from '@/api'
 import type { Rule, State, Write } from '@/types'
@@ -19,22 +19,40 @@ interface Props {
   groups: Group[]
   refresh: () => void
   focus: string | null
+  onFocused: () => void
 }
 
-export function Requests({ state, groups, refresh, focus }: Props) {
+export function Requests({ state, groups, refresh, focus, onFocused }: Props) {
   const agent = useAgentRequests()
   // Why the last change card left without being saved; its card is gone once the state refreshes.
   const [gone, setGone] = useState<string | null>(null)
-  const group = groups.find((g) => g.key === focus) ?? groups[0]
-  const own = agent.pending[0]
-
-  // Your own agent's requests come first, unless you picked someone else's from the bell.
-  if (own && !groups.some((g) => g.key === focus)) return <AgentRequestCard key={own.id} request={own} refresh={agent.refresh} />
-  const write = state.writes?.filter((w) => w.status === 'pending').at(-1)
+  const [shown, setShown] = useState<string | null>(null)
   const onGone = (text: string) => { setGone(text); refresh() }
-  if (write && !groups.some((g) => g.key === focus)) return <WriteCard key={write.id} write={write} refresh={refresh} onGone={onGone} />
+  const answered = (next: () => void) => () => { setGone(null); next() }
+  // Your own agent's requests come first, then its changes, then other people's, each oldest first.
+  const cards = [
+    ...agent.pending.map((r) => ({ key: r.id, card: <AgentRequestCard key={r.id} request={r} refresh={answered(agent.refresh)} /> })),
+    ...(state.writes ?? []).filter((w) => w.status === 'pending').reverse()
+      .map((w) => ({ key: w.id, card: <WriteCard key={w.id} write={w} refresh={answered(refresh)} onGone={onGone} /> })),
+    ...[...groups].reverse().map((g) => ({ key: g.key, card: <RequestCard key={g.key} group={g} state={state} refresh={answered(refresh)} onGone={onGone} /> })),
+  ]
+  // The card on screen stays until it is answered or gone, so one that arrives never takes its place under a finger.
+  // One picked from the bell, or named by the link the member followed, is shown once in its place.
+  const opened = useRef<string | null>(null)
+  const picked = cards.find((c) => c.key === focus) ?? (agent.linked !== opened.current ? cards.find((c) => c.key === agent.linked) : undefined)
+  const current = picked ?? cards.find((c) => c.key === shown) ?? cards[0]
+  useEffect(() => {
+    if (!agent.loaded) return
+    setShown(current?.key ?? null)
+    if (picked && picked.key === agent.linked) opened.current = agent.linked
+    if (picked && picked.key === focus) onFocused()
+  }, [agent.loaded, current?.key, picked?.key])
 
-  if (!group) {
+  // Until your own agent's requests are known, another card could take their place.
+  if (!agent.loaded) return <p className="mx-auto max-w-2xl px-4 py-10 text-sm text-muted-foreground">Loading...</p>
+
+  const others = cards.length - 1
+  if (!current) {
     return (
       <main className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-4 py-8">
         {agent.codeNotice ? (
@@ -63,28 +81,58 @@ export function Requests({ state, groups, refresh, focus }: Props) {
     )
   }
 
-  return <RequestCard key={group.key} group={group} state={state} refresh={refresh} />
+  return (
+    <>
+      {gone || others > 0 ? (
+        <div className="mx-auto flex w-full max-w-2xl flex-col gap-3 px-4 pt-4">
+          {gone ? (
+            <Alert variant="destructive">
+              <AlertDescription>{gone}</AlertDescription>
+            </Alert>
+          ) : null}
+          {others > 0 ? <p className="text-sm text-muted-foreground">{plural(others, 'more request')} waiting after this one.</p> : null}
+        </div>
+      ) : null}
+      {current.card}
+    </>
+  )
 }
 
-function RequestCard({ group, state, refresh }: { group: Group; state: State; refresh: () => void }) {
+function RequestCard({ group, state, refresh, onGone }: { group: Group; state: State; refresh: () => void; onGone: (text: string) => void }) {
   const [on, setOn] = useState<Record<string, boolean>>(() => Object.fromEntries(group.asks.map((a) => [a.id, true])))
   const [remember, setRemember] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const count = group.asks.filter((a) => on[a.id]).length
+  // Only what was asked when the card opened is answered by it; asks that join later wait for the next one.
+  const asks = group.asks.filter((a) => a.id in on)
+  const later = group.asks.length - asks.length
+  if (!asks.length && later) {
+    setOn(Object.fromEntries(group.asks.map((a) => [a.id, true])))
+    setRemember(false)
+    setBusy(false)
+  }
+  const reasons = [...new Set(asks.map((a) => a.reason))]
+  const count = asks.filter((a) => on[a.id]).length
   const everyone = state.items.filter((i) => i.rule === 'everyone')
   const onlyMe = state.items.filter((i) => i.rule === 'only_me')
 
   async function decide(share: boolean) {
     setBusy(true)
     setError(null)
+    const conflicts: string[] = []
     try {
-      for (const a of group.asks) await api.decideAsk(a.id, share && on[a.id] ? 'approve' : 'deny', remember)
-      refresh()
+      for (const a of asks) {
+        await api.decideAsk(a.id, share && on[a.id] ? 'approve' : 'deny', remember).catch((e) => {
+          if (!(e instanceof ApiError && e.status === 409)) throw e
+          conflicts.push(e.description ?? e.message)
+        })
+      }
+      // Busy until the refreshed state takes the answered asks away, so nothing is sent twice.
+      if (conflicts.length) onGone(conflicts.join(' '))
+      else refresh()
     } catch (e) {
       setError((e as Error).message)
-    } finally {
       setBusy(false)
     }
   }
@@ -109,7 +157,7 @@ function RequestCard({ group, state, refresh }: { group: Group; state: State; re
               <QuoteIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <div className="min-w-0">
                 <div className="text-xs font-medium text-muted-foreground">Why {group.label} is asking</div>
-                <p className="mt-1 text-sm leading-relaxed">{group.reason}</p>
+                <p className="mt-1 text-sm leading-relaxed break-words">{reasons.length > 1 ? 'They gave a reason for each item, shown with it below.' : reasons[0]}</p>
               </div>
             </div>
           </CardContent>
@@ -122,7 +170,7 @@ function RequestCard({ group, state, refresh }: { group: Group; state: State; re
           </CardHeader>
           <CardContent className="p-0">
             <ul className="divide-y">
-              {group.asks.map((a) => {
+              {asks.map((a) => {
                 const item = state.items.find((i) => i.id === a.item_id)
                 const label = item?.label ?? a.item_id
                 return (
@@ -131,6 +179,7 @@ function RequestCard({ group, state, refresh }: { group: Group; state: State; re
                     <div className="min-w-0 flex-1">
                       <Label htmlFor={a.id} className="text-sm font-medium">{label}</Label>
                       <div className="truncate text-xs text-muted-foreground">{item?.url}</div>
+                      {reasons.length > 1 ? <p className="mt-1 text-sm leading-relaxed break-words">{a.reason}</p> : null}
                     </div>
                     <Switch id={a.id} checked={!!on[a.id]} onCheckedChange={(v) => setOn({ ...on, [a.id]: v })} aria-label={`Share ${label}`} />
                   </li>
@@ -156,6 +205,8 @@ function RequestCard({ group, state, refresh }: { group: Group; state: State; re
           </div>
         </div>
 
+        {later > 0 ? <p className="text-sm text-muted-foreground">{group.label} has since asked for {plural(later, 'more item')}. You can answer that next.</p> : null}
+
         {error ? (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
@@ -168,7 +219,7 @@ function RequestCard({ group, state, refresh }: { group: Group; state: State; re
           <Button variant="outline" size="lg" className="flex-1" disabled={busy} onClick={() => decide(false)}>Deny</Button>
           <Button size="lg" className="flex-[2]" disabled={busy || count === 0} onClick={() => decide(true)}>
             <CheckIcon className="size-4" />
-            {count === 0 ? 'Share nothing' : `Share ${count} of ${group.asks.length}`}
+            {count === 0 ? 'Share nothing' : `Share ${count} of ${asks.length}`}
           </Button>
         </div>
       </div>

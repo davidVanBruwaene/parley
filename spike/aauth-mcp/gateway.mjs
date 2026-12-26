@@ -132,6 +132,7 @@ export function openGateway({ origin, memberOf, memberGone = async () => false, 
   async function register(req, res) {
     const body = await formOrJson(req)
     if (!body || !Array.isArray(body.redirect_uris) || !body.redirect_uris.length) return oauthError(res, 400, 'invalid_redirect_uri', 'redirect_uris is required')
+    if (body.redirect_uris.length > 10 || body.redirect_uris.some(u => String(u).length > 500)) return oauthError(res, 400, 'invalid_redirect_uri', 'at most 10 redirect_uris of 500 characters')
     const bad = body.redirect_uris.map(badRedirect).find(Boolean)
     if (bad) return oauthError(res, 400, 'invalid_redirect_uri', bad)
     const method = body.token_endpoint_auth_method ?? 'none'

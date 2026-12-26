@@ -83,6 +83,11 @@ export function openDb(path: string): DatabaseSync {
       rule TEXT NOT NULL CHECK (rule IN ('everyone','ask','only_me')),
       PRIMARY KEY (owner_id, person_id, item_id)
     );
+    CREATE TABLE IF NOT EXISTS retired_item_ids (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      id TEXT NOT NULL,
+      PRIMARY KEY (user_id, id)
+    );
     CREATE TABLE IF NOT EXISTS connections (
       owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       person_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

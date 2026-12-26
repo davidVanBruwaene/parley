@@ -18,7 +18,8 @@
     "console": "node agent-console.mjs",
     "check:gateway": "node --disable-warning=ExperimentalWarning gateway-check.mjs",
     "check:state": "node alice-state-check.mjs",
-    "check:witness": "node witness-check.mjs"
+    "check:witness": "node witness-check.mjs",
+    "check:identity": "node identity-check.mjs"
   },
   "dependencies": {
     "@aauth/agent": "4.1.1",
