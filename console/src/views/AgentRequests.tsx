@@ -16,6 +16,7 @@ export interface AgentMission {
   agent: string
   description: string
   resources: string[]
+  tools: string[]
   pending_until: string
   // A new agent: approving its first mission makes it yours.
   claim?: boolean
@@ -42,7 +43,7 @@ async function call(path: string, body?: unknown): Promise<any> {
     body: body ? JSON.stringify(body) : undefined,
   })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw Object.assign(new Error(data.error_description ?? data.error ?? `${path}: ${res.status}`), { status: data.status })
+  if (!res.ok) throw Object.assign(new Error(data.error_description ?? data.error ?? `${path}: ${res.status}`), { status: data.status, http: res.status })
   return data
 }
 
@@ -56,6 +57,8 @@ const dropCode = () => {
   history.replaceState(null, '', u)
 }
 
+const host = (r: string) => { try { return new URL(r).host } catch { return r } }
+
 // The linked request first, then oldest first, missions before held requests; the mock console has no /agent, so it stays empty there.
 export interface CodeNotice { text: string; error: boolean }
 
@@ -68,7 +71,9 @@ export function useAgentRequests(): { pending: AgentRequest[]; refresh: () => vo
     const linked: Promise<AgentRequest | null> = code
       ? call(`/agent/code/${encodeURIComponent(code)}`).then(
         (r: AgentRequest) => r,
-        (e: Error & { status?: string }) => {
+        (e: Error & { status?: string; http?: number }) => {
+          // Anything else is a failed poll, which must not throw away the card or the code.
+          if (![403, 404, 410, 429].includes(e.http ?? 0)) return null
           setCodeNotice({ text: e.message, error: e.status !== 'approved' && e.status !== 'denied' })
           setCode(null)
           dropCode()
@@ -76,11 +81,13 @@ export function useAgentRequests(): { pending: AgentRequest[]; refresh: () => vo
         },
       )
       : Promise.resolve(null)
-    Promise.all([linked, call('/agent/state').catch(() => ({}))]).then(
-      ([first, s]: [AgentRequest | null, { missions?: AgentMission[]; holds?: AgentHold[] }]) => {
-        if (code && !first) return
-        const rest = [...(s.missions ?? []), ...(s.holds ?? [])].filter((x) => x.id !== first?.id)
-        setPending([...(first ? [first] : []), ...rest].filter(isOpen))
+    Promise.all([linked, call('/agent/state').catch(() => null)]).then(
+      ([first, s]: [AgentRequest | null, { missions?: AgentMission[]; holds?: AgentHold[] } | null]) => {
+        if (code && !first) return setPending((was) => was.filter(isOpen))
+        setPending((was) => {
+          const rest = s ? [...(s.missions ?? []), ...(s.holds ?? [])] : was
+          return [...(first ? [first] : []), ...rest.filter((x) => x.id !== first?.id)].filter(isOpen)
+        })
       },
     )
   }, [code])
@@ -179,14 +186,22 @@ function MissionCard({ m, refresh }: { m: AgentMission; refresh: () => void }) {
               aria-label="Mission"
               value={text}
               onChange={(e) => setText(e.target.value)}
-              rows={4}
+              rows={Math.min(24, Math.max(4, text.split('\n').reduce((n, l) => n + 1 + Math.floor(l.length / 60), 0)))}
               className="w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-base leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm dark:bg-input/30"
             />
             {m.resources.length > 0 ? (
               <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
                 <span>Will reach</span>
                 {m.resources.map((r) => (
-                  <Badge key={r} variant="secondary" className="font-mono">{new URL(r).host}</Badge>
+                  <Badge key={r} variant="secondary" className="font-mono">{host(r)}</Badge>
+                ))}
+              </div>
+            ) : null}
+            {m.tools?.length ? (
+              <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+                <span>May use these tools without asking</span>
+                {m.tools.map((t) => (
+                  <Badge key={t} variant="secondary" className="font-mono">{t}</Badge>
                 ))}
               </div>
             ) : null}

@@ -28,7 +28,8 @@ export default function App() {
   const refresh = useCallback(() => {
     api.getState().then(
       (s) => {
-        setState(s)
+        // While the MCP server is unreachable, what was waiting stays on screen.
+        setState((was) => (s.notice && was ? { ...was, owner: s.owner, items: s.items, notice: s.notice } : s))
         setError(null)
         setSignedOut(false)
       },
@@ -108,7 +109,7 @@ export default function App() {
       {!state ? (
         <p className="mx-auto max-w-2xl px-4 py-10 text-sm text-muted-foreground">Loading...</p>
       ) : tab === 'requests' ? (
-        <Requests state={state} groups={groups} refresh={refresh} focus={focus} />
+        <Requests state={state} groups={groups} refresh={refresh} focus={focus} onFocused={() => setFocus(null)} />
       ) : tab === 'shared' ? (
         <Shared state={state} refresh={refresh} />
       ) : (

@@ -6,7 +6,6 @@ export interface Group {
   requester: string
   label: string
   agent: string
-  reason: string
   asks: Ask[]
   itemLabels: string[]
 }
@@ -21,7 +20,6 @@ export function pendingGroups(state: State): Group[] {
       requester: a.requester,
       label: state.requesters.find((r) => r.id === a.requester)?.label ?? a.requester,
       agent: a.agent,
-      reason: a.reason,
       asks: [],
       itemLabels: [],
     }
