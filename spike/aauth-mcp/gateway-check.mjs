@@ -272,6 +272,11 @@ try {
     const moved = await call({ id: 'notes', value: 'https://dana.example.org/notes/' })
     const movedAgain = await call({ id: 'notes', value: 'https://dana.example.org/notes/' })
     check(moved.status === 'saved' && Number.isInteger(moved.receipt?.index) && movedAgain.write_id === moved.write_id && movedAgain.receipt?.index === moved.receipt.index, `repeating a saved change said ${JSON.stringify(movedAgain)} after ${JSON.stringify(moved)}`)
+    // There and back again within minutes: the first saved write no longer describes the item.
+    await call({ id: 'notes', value: 'https://dana.example.org/notes' })
+    const third = await call({ id: 'notes', value: 'https://dana.example.org/notes/' })
+    const reads = (await dana.call('GET', '/me/items')).find(i => i.id === 'notes')?.value
+    check(third.status === 'saved' && reads === 'https://dana.example.org/notes/', `after changing notes back and again, the answer was ${third.status} and notes reads ${reads}`)
     const bad = await call({ label: 'Bad', value: 'javascript:alert(1)' })
     check(bad.error === 'value_must_be_a_link', `a non-link said ${JSON.stringify(bad)}`)
 
@@ -306,6 +311,7 @@ try {
     const d = await declining
     check(d.w.before?.rule === 'only_me' && d.w.after.rule === 'ask', `the widening showed ${JSON.stringify(d.w)}`)
     check(widen.status === 'declined' && widen.write_id === d.w.id && !widen.receipt, `the declined write said ${JSON.stringify(widen)}`)
+    check(!JSON.stringify(widen).includes('dana.example.org/notes'), `changing only the rule returned the Only me link: ${JSON.stringify(widen)}`)
     const notes = (await dana.call('GET', '/me/items')).find(i => i.id === 'notes')
     check(notes?.rule === 'only_me', `after declining, notes is ${JSON.stringify(notes)}`)
     const twice = await alice(`/api/writes/${d.w.id}`, { decision: 'approve' })
@@ -348,6 +354,12 @@ try {
     check(lost.error === 'item_changed', `the change that lost to Dana's edit said ${JSON.stringify(lost)}`)
     const gone = await raced(() => dana.call('DELETE', '/me/items/notes'), { rule: 'ask' })
     check(gone.error === 'item_gone', `the change to the item Dana was deleting said ${JSON.stringify(gone)}`)
+
+    const naming = answerNext('approve')
+    const name = await call({ id: 'last', rule: 'ask', reason: 'Keep my last name to myself' })
+    const n = await naming
+    check(name.status === 'saved' && n.r.status === 200 && (await dana.call('GET', '/me/items')).find(i => i.id === 'last')?.rule === 'ask', `changing who sees a last name said ${JSON.stringify(name)}, the console ${n.r.status}`)
+    await dana.call('POST', '/me/items/last', { rule: 'everyone' })
 
     const theirs = await call({ id: 'site-2', value: 'https://x.example' })
     check(theirs.error === 'not_found', `a missing id said ${JSON.stringify(theirs)}`)

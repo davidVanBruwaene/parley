@@ -216,9 +216,13 @@ const CASES = {
 
   async only_me() {
     return agent(async tool => {
-      const r = await tool('search_context', { person: alice.id, query: 'home address' })
-      check(r.not_found.includes('home-address') && !Object.keys(r.shared).length, `not_found [${r.not_found}] shared ${JSON.stringify(r.shared)}`)
-      return 'the Only-me item came back as not found'
+      const { receipt, ...r } = await tool('search_context', { person: alice.id, query: 'home address' })
+      check(!r.not_found.length && !Object.keys(r.shared).length && !JSON.stringify(r).includes('home-address'), `searching by words said ${JSON.stringify(r)}`)
+      const named = await tool('search_context', { person: alice.id, ids: ['nope', 'home-address'] })
+      check(named.not_found.join() === 'nope,home-address', `by id, not_found [${named.not_found}]`)
+      const logged = (await ownerApi(alice, '/state')).json.disclosures.find(d => d.query === 'home address')
+      check(logged?.withheld.some(id => id.endsWith('home-address')), `Alice's log shows ${JSON.stringify(logged?.withheld)}`)
+      return 'words matching an Only-me item find nothing; its id reads like one nobody has; Alice still sees both in her log'
     })
   },
 
@@ -276,6 +280,71 @@ const CASES = {
     } finally {
       bobDenies.delete('/phone')
     }
+  },
+
+  // What Alice does while a call waits for her counts, not how things stood when it started.
+  async changed_while_waiting() {
+    const rule = (id, value) => alice.call('POST', `/me/items/${id}`, { rule: value })
+    try {
+      return await agent(async tool => {
+        const [r] = await Promise.all([
+          tool('search_context', { person: alice.id, ids: ['personal-site', 'projects'], reason: 'To see your work.' }),
+          (async () => {
+            const ask = await waitAsk(alice, `${alice.id}/projects`)
+            await rule('personal-site', 'only_me')
+            await rule('projects', 'only_me')
+            await ownerApi(alice, `/asks/${ask.id}`, { decision: 'approve' })
+          })(),
+        ])
+        check(!Object.keys(r.shared).length && r.not_found.includes('personal-site') && r.not_found.includes('projects'), `shared ${JSON.stringify(r.shared)}, not_found [${r.not_found}]`)
+        return 'items Alice made Only me while the call waited did not leave, though one was Everyone and one approved'
+      })
+    } finally {
+      await rule('personal-site', 'everyone')
+      await rule('projects', 'ask')
+    }
+  },
+
+  async revoked_while_waiting() {
+    let rid
+    try {
+      return await agent(async tool => {
+        const [err] = await Promise.all([
+          failsWith(tool('search_context', { person: carol.id, ids: ['site', 'phone'], reason: 'To call you.' })),
+          (async () => {
+            const ask = await waitAsk(carol, `${carol.id}/phone`)
+            rid = ask.requester
+            await ownerApi(carol, `/requesters/${rid}`, { status: 'revoked' })
+          })(),
+        ])
+        check(/requester_revoked/.test(err ?? ''), `the waiting call got ${err ?? 'an answer'}`)
+        return 'revoking Bob while his call waits refuses the whole call, her Everyone item included'
+      })
+    } finally {
+      if (rid) await ownerApi(carol, `/requesters/${rid}`, { status: 'active' })
+    }
+  },
+
+  async answered_once() {
+    const view = (await ownerApi(alice, '/state')).json
+    const denied = view.asks.find(a => a.item_id === `${alice.id}/email` && a.status === 'denied')
+    check(denied, 'run ask_deny first')
+    const again = await ownerApi(alice, `/asks/${denied.id}`, { decision: 'approve' })
+    const now = (await ownerApi(alice, '/state')).json.asks.find(a => a.id === denied.id)
+    check(again.status === 409 && now.status === 'denied', `approving a denied ask got ${again.status}, and it is ${now.status}`)
+    const same = await ownerApi(alice, `/asks/${denied.id}`, { decision: 'deny' })
+    check(same.status === 200, `repeating the same answer got ${same.status}`)
+    return 'a second, different answer to an ask gets 409 and changes nothing'
+  },
+
+  async requester_label() {
+    const mine = async who => (await ownerApi(who, '/state')).json.requesters.find(r => r.member === bob.id)
+    const before = await mine(carol)
+    check(before && !('sub' in before) && !('ps' in before), `Carol's view of Bob reads ${JSON.stringify(before)}`)
+    await ownerApi(alice, `/requesters/${before.id}`, { status: 'active', label: 'Someone else' })
+    const after = await mine(carol)
+    check(after.label === before.label, `Alice renamed Bob to ${after.label} for Carol`)
+    return 'one owner cannot rename a requester for another, and no owner sees its person-server identity'
   },
 
   async console_auth() {
